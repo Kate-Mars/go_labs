@@ -93,7 +93,7 @@ func (m *Manager) Cancel(tripID uuid.UUID) bool {
 	if m.queue.Cancel(tripID) {
 		if m.metrics != nil {
 			if g := m.metrics.QueueGauge(); g != nil {
-				g.Add(context.Background(), -1)
+				g.Record(context.Background(), int64(m.queue.Len()))
 			}
 		}
 		return true

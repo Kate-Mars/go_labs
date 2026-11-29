@@ -367,3 +367,150 @@ efficacy` не учитывается.
 
 - Мутационное тестирование выполнено; эквивалентные мутанты описаны выше.
 - Дополнительных ручек/миграций в ЛР2 нет — требование задания.
+
+---
+
+# Лабораторная работа 3 — координаты и фоновые задачи
+
+В этой работе добавлены сохранение координат водителя и запрос его местоположения через Push Service. Если по активной поездке давно не поступали координаты, сервис ставит задачу на отправку push-запроса. Основные сценарии ЛР2 сохранены.
+
+## API и хранение координат
+
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| POST | `/api/v1/trips/{tripId}/positions` | Сохранение координаты |
+| GET | `/api/v1/trips/{tripId}/positions` | Получение списка координат поездки |
+
+В БД добавлены таблица `trip_positions`, поле `trips.last_position_at` и индекс `trips_stale_active_idx`.
+
+Запись координаты и обновление `last_position_at` выполняются в одной транзакции. Время последней координаты обновляется только в том случае, если оно ещё не задано или новая точка действительно более поздняя. Это необходимо, поскольку координаты могут поступать не в хронологическом порядке.
+
+## Изменения в структуре проекта
+
+```text
+internal/
+  usecase/trip/positions/
+    save/                  сохранение координаты
+    list/                  получение списка координат
+  http/trip/positions/     HTTP-хендлеры
+  gateway/push/            клиент Push Service
+  worker/positions/        сканер, очередь и пул воркеров
+```
+
+Интерфейсы репозитория и менеджера транзакций по-прежнему объявляются на стороне usecase. Push Service вынесен за интерфейс `push.Gateway`. Сборка новых зависимостей выполняется в `internal/container`.
+
+## Настройки и запуск
+
+Порядок запуска остался прежним (см. раздел «Запуск»). Перед запуском необходимо применить новые миграции через `make migrate`.
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `POSITION_CHECK_INTERVAL` | `30s` | Интервал проверки поездок |
+| `POSITION_STALE_AFTER` | `60s` | Допустимое время без новых координат |
+| `POSITION_WORKERS` | `4` | Количество воркеров |
+| `POSITION_QUEUE_SIZE` | `100` | Размер очереди |
+| `PUSH_HTTP_URL` | из `.env` | Адрес Push Service |
+| `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут HTTP-запроса в Push Service |
+
+## Фоновый опрос поездок
+
+```mermaid
+flowchart LR
+    DB[(PostgreSQL)] -->|FindStale| S[Scanner]
+    S -->|TryEnqueue| Q[Queue]
+    Q -->|Take| W[Worker pool]
+    W -->|HTTP| P[Push Service]
+    W -->|Done| Q
+    H[SavePosition] -->|Cancel| Q
+```
+
+Сканер работает в отдельной горутине с `time.Ticker`. На каждом тике он выбирает активные поездки, по которым давно не было координат, и передаёт их в очередь. Проверки выполняются последовательно.
+
+Для очереди используется буферизованный канал и `map[uuid.UUID]struct{}` под мьютексом. Map нужна, чтобы одна поездка не обрабатывалась несколькими воркерами одновременно. При постановке задачи возможны три результата: `queued`, `duplicate` и `dropped`.
+
+Если очередь заполнена, сканер не ждёт освобождения места. Задача пропускается, результат записывается в метрики и лог. Если координаты так и не поступят, поездка снова попадёт в выборку на следующем тике.
+
+Воркеры забирают задачи из общего канала и отправляют HTTP-запросы в Push Service. Количество воркеров и таймаут запроса задаются через env. При поступлении координаты вызывается `Manager.Cancel(tripID)`, поэтому воркер может пропустить отменённую задачу перед отправкой запроса.
+
+### SQL-запрос и индекс
+
+Время последней активности определяется непосредственно в PostgreSQL. Если координат ещё не было, используется время начала поездки.
+
+```sql
+SELECT id, driver_id, COALESCE(last_position_at, started_at) AS stale_since
+FROM trips
+WHERE status = 'active'
+  AND COALESCE(last_position_at, started_at) < now() - make_interval(secs => $1)
+ORDER BY COALESCE(last_position_at, started_at) ASC;
+```
+
+Под эту выборку добавлен частичный индекс по активным поездкам:
+
+```sql
+CREATE INDEX CONCURRENTLY trips_stale_active_idx
+    ON trips (COALESCE(last_position_at, started_at))
+    WHERE status = 'active';
+```
+
+### Проверка плана запроса
+
+В переданном отчёте `EXPLAIN (ANALYZE)` на 50 000 строк получен следующий план:
+
+```text
+ Sort  (cost=4759.69..4818.35 rows=23464 width=40) (actual time=27.338..32.570 rows=38611 loops=1)
+   Sort Key: (COALESCE(last_position_at, started_at))
+   Sort Method: quicksort  Memory: 3531kB
+   ->  Bitmap Heap Scan on trips  (cost=534.14..3056.42 rows=23464 width=40) (actual time=2.717..14.967 rows=38611 loops=1)
+         Recheck Cond: ((COALESCE(last_position_at, started_at) < (now() - '00:01:00'::interval)) AND (status = 'active'::text))
+         Heap Blocks: exact=2019
+         ->  Bitmap Index Scan on trips_stale_active_idx  (cost=0.00..528.28 rows=23464 width=0) (actual time=2.441..2.442 rows=38611 loops=1)
+               Index Cond: (COALESCE(last_position_at, started_at) < (now() - '00:01:00'::interval))
+ Planning Time: 1.220 ms
+ Execution Time: 34.344 ms
+```
+
+В этом плане используется `Bitmap Index Scan` по `trips_stale_active_idx`. Полного перебора таблицы нет. Время выполнения — 34.344 мс.
+
+## Observability в ЛР3
+
+К метрикам ЛР2 добавлены следующие:
+
+| Метрика (OTel) | Назначение |
+|---|---|
+| `tripgo.trips.active` | Количество активных поездок |
+| `tripgo.positions.saved` | Количество сохранённых координат |
+| `tripgo.stale_checks` | Результаты постановки задач в очередь |
+| `tripgo.position_requests` | Количество запросов координат |
+| `tripgo.position_requests.duration` | Длительность push-запросов |
+| `tripgo.position_requests.queue.size` | Размер очереди |
+| `tripgo.position_requests.workers.active` | Количество занятых воркеров |
+
+В ЛР3 вместо `otelpgx` используется собственный `pgx.QueryTracer` с атрибутами `db.operation`, `db.sql.table` и `db.statement`. Порядок middleware изменён на `Logging → Metrics → Tracing → Recover`. Добавлена поддержка HTTP и gRPC для экспорта телеметрии по OTLP.
+
+Скриншоты Jaeger и Grafana находятся в `docs/screenshots`.
+
+## Graceful shutdown
+
+При остановке сервиса сначала завершается приём HTTP-запросов, затем останавливается сканер. После этого воркеры завершают работу в пределах `SHUTDOWN_TIMEOUT`. В конце закрываются telemetry и пул соединений с БД.
+
+## Тестирование ЛР3
+
+Помимо тестов предыдущей работы добавлены проверки следующих сценариев:
+
+- сохранение координаты и получение списка точек;
+- выборка активных поездок без свежих координат;
+- дедупликация задач и переполнение очереди;
+- отмена задачи при поступлении координаты;
+- обработка задач несколькими воркерами;
+- завершение фоновых горутин без утечек (`goleak`).
+
+Команды для проверки:
+
+```bash
+make test
+set -a; source .env; set +a
+make test-integration
+make lint
+```
+
+Для интеграционных тестов используется PostgreSQL. Тесты сканера, очереди и пула воркеров находятся в `internal/worker/positions/`.

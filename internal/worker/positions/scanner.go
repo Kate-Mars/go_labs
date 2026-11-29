@@ -65,14 +65,11 @@ func (s *Scanner) scan(ctx context.Context) {
 		case "queued":
 			if s.metrics != nil {
 				if g := s.metrics.QueueGauge(); g != nil {
-					g.Add(ctx, 1)
+					g.Record(ctx, int64(s.queue.Len()))
 				}
 			}
 		case "dropped":
-			s.log.Warn("queue is full, dropping stale trip",
-				"trip_id", t.TripID,
-				"driver_id", t.DriverID,
-			)
+			s.log.Warn("queue is full, dropping stale trip", "trip_id", t.TripID, "driver_id", t.DriverID)
 		}
 	}
 }

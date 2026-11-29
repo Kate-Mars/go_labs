@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Kate-Mars/go_labs/internal/gateway/push"
@@ -17,6 +18,7 @@ type Worker struct {
 	gateway push.Gateway
 	metrics *telemetry.BusinessMetrics
 	timeout time.Duration
+	active  atomic.Int64
 }
 
 func NewWorker(log *slog.Logger, q *Queue, gw push.Gateway, m *telemetry.BusinessMetrics, timeout time.Duration) *Worker {
@@ -33,7 +35,7 @@ func (w *Worker) Run(ctx context.Context) {
 		if !w.queue.IsInflight(task.TripID) {
 			if w.queue.Done(task.TripID) && w.metrics != nil {
 				if g := w.metrics.QueueGauge(); g != nil {
-					g.Add(ctx, -1)
+					g.Record(ctx, int64(w.queue.Len()))
 				}
 			}
 			continue
@@ -42,19 +44,27 @@ func (w *Worker) Run(ctx context.Context) {
 		w.process(ctx, task)
 		if w.queue.Done(task.TripID) && w.metrics != nil {
 			if g := w.metrics.QueueGauge(); g != nil {
-				g.Add(ctx, -1)
+				g.Record(ctx, int64(w.queue.Len()))
 			}
 		}
 	}
 }
 
 func (w *Worker) process(ctx context.Context, t model.StaleTrip) {
+	cur := w.active.Add(1)
 	if w.metrics != nil {
 		if g := w.metrics.WorkersGauge(); g != nil {
-			g.Add(ctx, 1)
-			defer g.Add(ctx, -1)
+			g.Record(ctx, cur)
 		}
 	}
+	defer func() {
+		cur := w.active.Add(-1)
+		if w.metrics != nil {
+			if g := w.metrics.WorkersGauge(); g != nil {
+				g.Record(context.Background(), cur)
+			}
+		}
+	}()
 
 	reqCtx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
@@ -62,6 +72,7 @@ func (w *Worker) process(ctx context.Context, t model.StaleTrip) {
 	start := time.Now()
 	err := w.gateway.RequestPosition(reqCtx, t.DriverID, t.TripID)
 	dur := time.Since(start).Seconds()
+
 	if w.metrics != nil {
 		w.metrics.RecordPositionDuration(ctx, dur)
 	}
@@ -70,11 +81,7 @@ func (w *Worker) process(ctx context.Context, t model.StaleTrip) {
 		if w.metrics != nil {
 			w.metrics.IncPositionRequest(ctx, "error")
 		}
-		w.log.Warn("push request failed",
-			"err", err,
-			"trip_id", t.TripID,
-			"driver_id", t.DriverID,
-		)
+		w.log.Warn("push request failed", "err", err, "trip_id", t.TripID, "driver_id", t.DriverID)
 		return
 	}
 
