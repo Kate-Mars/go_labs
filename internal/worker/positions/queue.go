@@ -9,66 +9,86 @@ import (
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
 
+type Task struct {
+	model.StaleTrip
+	generation uint64
+}
+
 type Queue struct {
-	mu       sync.Mutex
-	items    chan model.StaleTrip
-	inflight map[uuid.UUID]struct{}
+	mu             sync.Mutex
+	items          chan Task
+	inflight       map[uuid.UUID]uint64
+	nextGeneration uint64
 }
 
 func NewQueue(size int) *Queue {
 	return &Queue{
-		items:    make(chan model.StaleTrip, size),
-		inflight: make(map[uuid.UUID]struct{}, size),
+		items:    make(chan Task, size),
+		inflight: make(map[uuid.UUID]uint64, size),
 	}
 }
 
 func (q *Queue) TryEnqueue(t model.StaleTrip) string {
 	q.mu.Lock()
+	defer q.mu.Unlock()
+
 	if _, ok := q.inflight[t.TripID]; ok {
-		q.mu.Unlock()
 		return "duplicate"
 	}
+
+	q.nextGeneration++
+
+	task := Task{
+		StaleTrip:  t,
+		generation: q.nextGeneration,
+	}
+
 	select {
-	case q.items <- t:
-		q.inflight[t.TripID] = struct{}{}
-		q.mu.Unlock()
+	case q.items <- task:
+		q.inflight[t.TripID] = task.generation
 		return "queued"
 	default:
-		q.mu.Unlock()
 		return "dropped"
 	}
 }
 
 func (q *Queue) Cancel(tripID uuid.UUID) bool {
 	q.mu.Lock()
+	defer q.mu.Unlock()
+
 	_, existed := q.inflight[tripID]
 	delete(q.inflight, tripID)
-	q.mu.Unlock()
 	return existed
 }
 
-func (q *Queue) Take(ctx context.Context) (model.StaleTrip, bool) {
+func (q *Queue) Take(ctx context.Context) (Task, bool) {
 	select {
 	case t, ok := <-q.items:
 		return t, ok
 	case <-ctx.Done():
-		return model.StaleTrip{}, false
+		return Task{}, false
 	}
 }
 
-func (q *Queue) IsInflight(tripID uuid.UUID) bool {
+func (q *Queue) IsInflight(task Task) bool {
 	q.mu.Lock()
-	_, ok := q.inflight[tripID]
-	q.mu.Unlock()
-	return ok
+	defer q.mu.Unlock()
+
+	generation, ok := q.inflight[task.TripID]
+	return ok && generation == task.generation
 }
 
-func (q *Queue) Done(tripID uuid.UUID) bool {
+func (q *Queue) Done(task Task) bool {
 	q.mu.Lock()
-	_, existed := q.inflight[tripID]
-	delete(q.inflight, tripID)
-	q.mu.Unlock()
-	return existed
+	defer q.mu.Unlock()
+
+	generation, ok := q.inflight[task.TripID]
+	if !ok || generation != task.generation {
+		return false
+	}
+
+	delete(q.inflight, task.TripID)
+	return true
 }
 
 func (q *Queue) Len() int {

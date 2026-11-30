@@ -32,21 +32,18 @@ func (w *Worker) Run(ctx context.Context) {
 			return
 		}
 
-		if !w.queue.IsInflight(task.TripID) {
-			if w.queue.Done(task.TripID) && w.metrics != nil {
-				if g := w.metrics.QueueGauge(); g != nil {
-					g.Record(ctx, int64(w.queue.Len()))
-				}
-			}
-			continue
-		}
-
-		w.process(ctx, task)
-		if w.queue.Done(task.TripID) && w.metrics != nil {
+		if w.metrics != nil {
 			if g := w.metrics.QueueGauge(); g != nil {
 				g.Record(ctx, int64(w.queue.Len()))
 			}
 		}
+
+		if !w.queue.IsInflight(task) {
+			continue
+		}
+
+		w.process(ctx, task.StaleTrip)
+		w.queue.Done(task)
 	}
 }
 
