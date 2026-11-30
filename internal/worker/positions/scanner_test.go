@@ -1,0 +1,249 @@
+package positions
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	model "github.com/Kate-Mars/go_labs/internal/model/trip"
+)
+
+type fakeTicker struct {
+	ch      chan time.Time
+	stopped chan struct{}
+}
+
+func newFakeTicker() *fakeTicker {
+	return &fakeTicker{
+		ch:      make(chan time.Time),
+		stopped: make(chan struct{}),
+	}
+}
+
+func (f *fakeTicker) C() <-chan time.Time {
+	return f.ch
+}
+
+func (f *fakeTicker) Stop() {
+	close(f.stopped)
+}
+
+func (f *fakeTicker) Tick(t *testing.T) {
+	t.Helper()
+
+	select {
+	case f.ch <- time.Now():
+	case <-time.After(5 * time.Second):
+		t.Fatal("scanner did not receive tick")
+	}
+}
+
+type fakeRepo struct {
+	mu    sync.Mutex
+	trips []model.StaleTrip
+	err   error
+	calls int
+}
+
+func (f *fakeRepo) FindStale(ctx context.Context, staleAfter time.Duration) ([]model.StaleTrip, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.calls++
+
+	if f.err != nil {
+		return nil, f.err
+	}
+
+	out := make([]model.StaleTrip, len(f.trips))
+	copy(out, f.trips)
+
+	return out, nil
+}
+
+func (f *fakeRepo) setTrips(trips []model.StaleTrip) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.trips = trips
+}
+
+func (f *fakeRepo) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.calls
+}
+
+func newTestLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func waitDone(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("operation did not complete")
+	}
+}
+
+func TestScanner_ManualTicker(t *testing.T) {
+	repo := &fakeRepo{}
+	repo.setTrips([]model.StaleTrip{
+		{TripID: uuid.New(), DriverID: uuid.New()},
+	})
+
+	q := NewQueue(10)
+	sc := NewScanner(
+		newTestLogger(),
+		repo,
+		q,
+		nil,
+		time.Hour,
+		time.Minute,
+	)
+
+	ticker := newFakeTicker()
+	sc.newTicker = func(time.Duration) Ticker {
+		return ticker
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		sc.Run(ctx)
+	}()
+
+	ticker.Tick(t)
+	ticker.Tick(t)
+
+	cancel()
+	waitDone(t, done)
+	waitDone(t, ticker.stopped)
+
+	if repo.callCount() == 0 {
+		t.Error("scanner did not call FindStale")
+	}
+
+	if q.Len() != 1 {
+		t.Errorf("queue len = %d, want 1", q.Len())
+	}
+}
+
+func TestScanner_EnqueuesStaleTrips(t *testing.T) {
+	repo := &fakeRepo{}
+	repo.setTrips([]model.StaleTrip{
+		{TripID: uuid.New(), DriverID: uuid.New()},
+		{TripID: uuid.New(), DriverID: uuid.New()},
+	})
+
+	q := NewQueue(10)
+	sc := NewScanner(
+		newTestLogger(),
+		repo,
+		q,
+		nil,
+		time.Hour,
+		time.Minute,
+	)
+
+	sc.scan(context.Background())
+
+	if q.Len() != 2 {
+		t.Errorf("queue len = %d, want 2", q.Len())
+	}
+}
+
+func TestScanner_DuplicateOnNextTick(t *testing.T) {
+	repo := &fakeRepo{}
+	repo.setTrips([]model.StaleTrip{
+		{TripID: uuid.New(), DriverID: uuid.New()},
+	})
+
+	q := NewQueue(10)
+	sc := NewScanner(
+		newTestLogger(),
+		repo,
+		q,
+		nil,
+		time.Hour,
+		time.Minute,
+	)
+
+	ctx := context.Background()
+
+	sc.scan(ctx)
+	sc.scan(ctx)
+
+	if repo.callCount() != 2 {
+		t.Errorf("repo calls = %d, want 2", repo.callCount())
+	}
+
+	if q.Len() != 1 {
+		t.Errorf("queue len = %d, want 1", q.Len())
+	}
+}
+
+func TestScanner_DoesNotBlockWhenQueueFull(t *testing.T) {
+	repo := &fakeRepo{}
+	repo.setTrips([]model.StaleTrip{
+		{TripID: uuid.New(), DriverID: uuid.New()},
+		{TripID: uuid.New(), DriverID: uuid.New()},
+		{TripID: uuid.New(), DriverID: uuid.New()},
+	})
+
+	q := NewQueue(1)
+	sc := NewScanner(
+		newTestLogger(),
+		repo,
+		q,
+		nil,
+		time.Hour,
+		time.Minute,
+	)
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		sc.scan(context.Background())
+	}()
+
+	waitDone(t, done)
+
+	if q.Len() != 1 {
+		t.Errorf("queue len = %d, want 1", q.Len())
+	}
+}
+
+func TestScanner_FindStaleErrorDoesNotPanic(t *testing.T) {
+	repo := &fakeRepo{err: errors.New("db down")}
+	q := NewQueue(10)
+
+	sc := NewScanner(
+		newTestLogger(),
+		repo,
+		q,
+		nil,
+		time.Hour,
+		time.Minute,
+	)
+
+	sc.scan(context.Background())
+
+	if q.Len() != 0 {
+		t.Errorf("queue len = %d, want 0", q.Len())
+	}
+}

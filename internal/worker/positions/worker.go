@@ -1,0 +1,151 @@
+package positions
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
+)
+
+type Worker struct {
+	log     *slog.Logger
+	queue   *Queue
+	gateway PushGateway
+	metrics *telemetry.BusinessMetrics
+	timeout time.Duration
+	active  atomic.Int64
+}
+
+func NewWorker(log *slog.Logger, q *Queue, gw PushGateway, m *telemetry.BusinessMetrics, timeout time.Duration) *Worker {
+	return &Worker{
+		log:     log,
+		queue:   q,
+		gateway: gw,
+		metrics: m,
+		timeout: timeout,
+	}
+}
+
+func (w *Worker) Run(ctx context.Context) {
+	for {
+		task, ok := w.queue.Take(ctx)
+		if !ok {
+			return
+		}
+
+		if w.metrics != nil {
+			if g := w.metrics.QueueGauge(); g != nil {
+				g.Record(ctx, int64(w.queue.Len()))
+			}
+		}
+
+		if !w.queue.IsInflight(task) {
+			continue
+		}
+
+		w.process(ctx, task)
+		w.queue.Done(task)
+	}
+}
+
+func (w *Worker) process(ctx context.Context, task Task) {
+	options := []trace.SpanStartOption{
+		trace.WithNewRoot(),
+		trace.WithAttributes(
+			attribute.String("trip.id", task.TripID.String()),
+			attribute.String("driver.id", task.DriverID.String()),
+		),
+	}
+
+	if task.scanSpan.IsValid() {
+		options = append(options, trace.WithLinks(
+			trace.Link{SpanContext: task.scanSpan},
+		))
+	}
+
+	ctx, span := otel.Tracer("trip-service/positions").
+		Start(ctx, "positions.process", options...)
+	defer span.End()
+
+	cur := w.active.Add(1)
+
+	if w.metrics != nil {
+		if g := w.metrics.WorkersGauge(); g != nil {
+			g.Record(ctx, cur)
+		}
+	}
+
+	defer func() {
+		cur := w.active.Add(-1)
+
+		if w.metrics != nil {
+			if g := w.metrics.WorkersGauge(); g != nil {
+				g.Record(ctx, cur)
+			}
+		}
+	}()
+
+	reqCtx, cancel := context.WithTimeout(ctx, w.timeout)
+	defer cancel()
+
+	start := time.Now()
+
+	err := w.gateway.RequestPosition(
+		reqCtx,
+		task.DriverID,
+		task.TripID,
+	)
+
+	dur := time.Since(start).Seconds()
+
+	if w.metrics != nil {
+		w.metrics.RecordPositionDuration(ctx, dur)
+	}
+
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "push request failed")
+
+		if w.metrics != nil {
+			w.metrics.IncPositionRequest(ctx, "error")
+		}
+
+		w.log.Warn(
+			"push request failed",
+			"err", err,
+			"trip_id", task.TripID,
+			"driver_id", task.DriverID,
+		)
+
+		return
+	}
+
+	if w.metrics != nil {
+		w.metrics.IncPositionRequest(ctx, "ok")
+	}
+
+	span.SetStatus(codes.Ok, "")
+}
+
+func Start(ctx context.Context, n int, w *Worker) func() {
+	var wg sync.WaitGroup
+
+	wg.Add(n)
+
+	for i := 0; i < n; i++ {
+		go func() {
+			defer wg.Done()
+			w.Run(ctx)
+		}()
+	}
+
+	return wg.Wait
+}

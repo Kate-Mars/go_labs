@@ -1,0 +1,227 @@
+package positions
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	model "github.com/Kate-Mars/go_labs/internal/model/trip"
+)
+
+type fakeGateway struct {
+	mu     sync.Mutex
+	calls  []uuid.UUID
+	err    error
+	called chan struct{}
+}
+
+func (f *fakeGateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, tripID)
+	f.mu.Unlock()
+
+	if f.called != nil {
+		select {
+		case f.called <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return f.err
+}
+
+func (f *fakeGateway) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return len(f.calls)
+}
+
+func TestWorker_ProcessesTasks(t *testing.T) {
+	const n = 3
+
+	q := NewQueue(10)
+	gw := &fakeGateway{}
+	w := NewWorker(newTestLogger(), q, gw, nil, time.Second)
+
+	for i := 0; i < n; i++ {
+		q.TryEnqueue(model.StaleTrip{
+			TripID:   uuid.New(),
+			DriverID: uuid.New(),
+		})
+	}
+
+	q.Close()
+	w.Run(context.Background())
+
+	if gw.callCount() != n {
+		t.Errorf("gateway calls = %d, want %d", gw.callCount(), n)
+	}
+}
+
+func TestWorker_ErrorDoesNotStop(t *testing.T) {
+	q := NewQueue(10)
+	gw := &fakeGateway{err: errors.New("push down")}
+	w := NewWorker(newTestLogger(), q, gw, nil, time.Second)
+
+	q.TryEnqueue(model.StaleTrip{
+		TripID:   uuid.New(),
+		DriverID: uuid.New(),
+	})
+
+	q.TryEnqueue(model.StaleTrip{
+		TripID:   uuid.New(),
+		DriverID: uuid.New(),
+	})
+
+	q.Close()
+	w.Run(context.Background())
+
+	if gw.callCount() != 2 {
+		t.Errorf("gateway calls = %d, want 2", gw.callCount())
+	}
+}
+
+func TestWorker_CancelSkipsPush(t *testing.T) {
+	q := NewQueue(10)
+	gw := &fakeGateway{}
+	w := NewWorker(newTestLogger(), q, gw, nil, time.Second)
+
+	id := uuid.New()
+
+	q.TryEnqueue(model.StaleTrip{
+		TripID:   id,
+		DriverID: uuid.New(),
+	})
+
+	q.Cancel(id)
+	q.Close()
+
+	w.Run(context.Background())
+
+	if gw.callCount() != 0 {
+		t.Errorf("gateway calls = %d, want 0", gw.callCount())
+	}
+}
+
+type countingGateway struct {
+	inner     *fakeGateway
+	active    atomic.Int32
+	maxActive atomic.Int32
+	entered   chan struct{}
+	release   chan struct{}
+}
+
+func (c *countingGateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
+	cur := c.active.Add(1)
+	defer c.active.Add(-1)
+
+	for {
+		old := c.maxActive.Load()
+
+		if cur <= old || c.maxActive.CompareAndSwap(old, cur) {
+			break
+		}
+	}
+
+	select {
+	case c.entered <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	select {
+	case <-c.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	return c.inner.RequestPosition(ctx, driverID, tripID)
+}
+
+func TestWorker_PoolProcessesN(t *testing.T) {
+	const (
+		n       = 20
+		workers = 4
+	)
+
+	q := NewQueue(n)
+	gw := &fakeGateway{}
+
+	counting := &countingGateway{
+		inner:   gw,
+		entered: make(chan struct{}, n),
+		release: make(chan struct{}),
+	}
+
+	w := NewWorker(
+		newTestLogger(),
+		q,
+		counting,
+		nil,
+		10*time.Second,
+	)
+
+	for i := 0; i < n; i++ {
+		q.TryEnqueue(model.StaleTrip{
+			TripID:   uuid.New(),
+			DriverID: uuid.New(),
+		})
+	}
+
+	q.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	wgDone := Start(ctx, workers, w)
+
+	defer func() {
+		cancel()
+		wgDone()
+	}()
+
+	for i := 0; i < workers; i++ {
+		select {
+		case <-counting.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not start processing")
+		}
+	}
+
+	close(counting.release)
+	wgDone()
+
+	if gw.callCount() != n {
+		t.Errorf("gateway calls = %d, want %d", gw.callCount(), n)
+	}
+
+	if got := counting.maxActive.Load(); got != workers {
+		t.Errorf("max active = %d, want %d", got, workers)
+	}
+}
+
+func TestWorker_StopsOnContextCancellation(t *testing.T) {
+	q := NewQueue(10)
+	gw := &fakeGateway{}
+	w := NewWorker(newTestLogger(), q, gw, nil, time.Second)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		w.Run(ctx)
+	}()
+
+	cancel()
+	waitDone(t, done)
+}
