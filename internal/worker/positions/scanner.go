@@ -20,6 +20,7 @@ type Scanner struct {
 	metrics    *telemetry.BusinessMetrics
 	interval   time.Duration
 	staleAfter time.Duration
+	newTicker  func(time.Duration) Ticker
 }
 
 func NewScanner(log *slog.Logger, repo staleRepo, q *Queue, m *telemetry.BusinessMetrics, interval, staleAfter time.Duration) *Scanner {
@@ -30,18 +31,22 @@ func NewScanner(log *slog.Logger, repo staleRepo, q *Queue, m *telemetry.Busines
 		metrics:    m,
 		interval:   interval,
 		staleAfter: staleAfter,
+		newTicker:  newRealTicker,
 	}
 }
 
 func (s *Scanner) Run(ctx context.Context) {
-	ticker := time.NewTicker(s.interval)
+	ticker := s.newTicker(s.interval)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticker.C():
+			if ctx.Err() != nil {
+				return
+			}
 			s.scan(ctx)
 		}
 	}
