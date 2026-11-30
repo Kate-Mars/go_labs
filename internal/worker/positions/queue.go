@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
@@ -12,6 +13,7 @@ import (
 type Task struct {
 	model.StaleTrip
 	generation uint64
+	scanSpan   trace.SpanContext
 }
 
 type Queue struct {
@@ -29,6 +31,10 @@ func NewQueue(size int) *Queue {
 }
 
 func (q *Queue) TryEnqueue(t model.StaleTrip) string {
+	return q.tryEnqueue(t, trace.SpanContext{})
+}
+
+func (q *Queue) tryEnqueue(t model.StaleTrip, scanSpan trace.SpanContext) string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -41,6 +47,7 @@ func (q *Queue) TryEnqueue(t model.StaleTrip) string {
 	task := Task{
 		StaleTrip:  t,
 		generation: q.nextGeneration,
+		scanSpan:   scanSpan,
 	}
 
 	select {

@@ -5,6 +5,10 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
@@ -53,14 +57,25 @@ func (s *Scanner) Run(ctx context.Context) {
 }
 
 func (s *Scanner) scan(ctx context.Context) {
+	ctx, span := otel.Tracer("trip-service/positions").
+		Start(ctx, "positions.scan")
+	defer span.End()
+
 	stale, err := s.repo.FindStale(ctx, s.staleAfter)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "find stale trips failed")
+
 		s.log.Error("find stale trips failed", "err", err)
 		return
 	}
 
+	span.SetAttributes(
+		attribute.Int("positions.stale_count", len(stale)),
+	)
+
 	for _, t := range stale {
-		result := s.queue.TryEnqueue(t)
+		result := s.queue.tryEnqueue(t, span.SpanContext())
 
 		if s.metrics != nil {
 			s.metrics.IncStaleCheck(ctx, result)
@@ -77,4 +92,6 @@ func (s *Scanner) scan(ctx context.Context) {
 			s.log.Warn("queue is full, dropping stale trip", "trip_id", t.TripID, "driver_id", t.DriverID)
 		}
 	}
+
+	span.SetStatus(codes.Ok, "")
 }

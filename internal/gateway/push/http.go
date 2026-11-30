@@ -10,6 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type HTTPGateway struct {
@@ -33,7 +38,28 @@ type pushRequest struct {
 	Data        map[string]string `json:"data"`
 }
 
-func (g *HTTPGateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
+func (g *HTTPGateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) (err error) {
+	ctx, span := otel.Tracer("trip-service/push").
+		Start(ctx, "push.request_position",
+			trace.WithSpanKind(trace.SpanKindClient),
+			trace.WithAttributes(
+				attribute.String("http.request.method", http.MethodPost),
+				attribute.String("trip.id", tripID.String()),
+				attribute.String("driver.id", driverID.String()),
+			),
+		)
+
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		} else {
+			span.SetStatus(codes.Ok, "")
+		}
+
+		span.End()
+	}()
+
 	body := pushRequest{
 		RequestID:   uuid.New().String(),
 		RecipientID: driverID.String(),
@@ -48,17 +74,33 @@ func (g *HTTPGateway) RequestPosition(ctx context.Context, driverID, tripID uuid
 		return fmt.Errorf("marshal push request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.baseURL+"/api/v1/push", bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		g.baseURL+"/api/v1/push",
+		bytes.NewReader(raw),
+	)
 	if err != nil {
 		return fmt.Errorf("build push request: %w", err)
 	}
+
 	req.Header.Set("Content-Type", "application/json")
+
+	otel.GetTextMapPropagator().Inject(
+		ctx,
+		propagation.HeaderCarrier(req.Header),
+	)
 
 	resp, err := g.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("do push request: %w", err)
 	}
+
 	defer resp.Body.Close()
+
+	span.SetAttributes(
+		attribute.Int("http.response.status_code", resp.StatusCode),
+	)
 
 	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 		return fmt.Errorf("drain push response: %w", err)
