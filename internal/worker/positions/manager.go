@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Kate-Mars/go_labs/internal/gateway/push"
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 )
 
@@ -31,7 +30,7 @@ type Manager struct {
 func NewManager(
 	log *slog.Logger,
 	repo staleRepo,
-	gw push.Gateway,
+	gw PushGateway,
 	metrics *telemetry.BusinessMetrics,
 	checkInterval, staleAfter time.Duration,
 	workers int32,

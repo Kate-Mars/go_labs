@@ -12,20 +12,19 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/Kate-Mars/go_labs/internal/gateway/push"
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 )
 
 type Worker struct {
 	log     *slog.Logger
 	queue   *Queue
-	gateway push.Gateway
+	gateway PushGateway
 	metrics *telemetry.BusinessMetrics
 	timeout time.Duration
 	active  atomic.Int64
 }
 
-func NewWorker(log *slog.Logger, q *Queue, gw push.Gateway, m *telemetry.BusinessMetrics, timeout time.Duration) *Worker {
+func NewWorker(log *slog.Logger, q *Queue, gw PushGateway, m *telemetry.BusinessMetrics, timeout time.Duration) *Worker {
 	return &Worker{
 		log:     log,
 		queue:   q,
