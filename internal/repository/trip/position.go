@@ -69,13 +69,17 @@ func (r *Repo) ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.Pos
 	defer rows.Close()
 
 	var out []model.Position
+
 	for rows.Next() {
 		var p model.Position
+
 		if err := rows.Scan(&p.ID, &p.TripID, &p.Latitude, &p.Longitude, &p.RecordedAt, &p.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan position: %w", err)
 		}
+
 		out = append(out, p)
 	}
+
 	return out, rows.Err()
 }
 
@@ -98,13 +102,17 @@ func (r *Repo) FindStale(ctx context.Context, staleAfter time.Duration) ([]model
 	defer rows.Close()
 
 	var out []model.StaleTrip
+
 	for rows.Next() {
 		var s model.StaleTrip
+
 		if err := rows.Scan(&s.TripID, &s.DriverID, &s.StaleSince); err != nil {
 			return nil, fmt.Errorf("scan stale trip: %w", err)
 		}
+
 		out = append(out, s)
 	}
+
 	return out, rows.Err()
 }
 
@@ -113,21 +121,26 @@ func (r *Repo) CheckTripActive(ctx context.Context, tripID uuid.UUID) error {
 		Select("status").
 		From(tableTrips).
 		Where(squirrel.Eq{"id": tripID}).
+		Suffix("FOR UPDATE").
 		ToSql()
 	if err != nil {
 		return fmt.Errorf("build check trip: %w", err)
 	}
 
 	var status string
+
 	if err := r.exec(ctx).QueryRow(ctx, q, args...).Scan(&status); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return trip.ErrNotFound
 		}
+
 		return fmt.Errorf("check trip: %w", err)
 	}
+
 	if status != statusActive {
 		return trip.ErrAlreadyDone
 	}
+
 	return nil
 }
 
@@ -142,11 +155,14 @@ func (r *Repo) CheckTripActiveOrCompleted(ctx context.Context, tripID uuid.UUID)
 	}
 
 	var exists int
+
 	if err := r.exec(ctx).QueryRow(ctx, q, args...).Scan(&exists); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return trip.ErrNotFound
 		}
+
 		return fmt.Errorf("check trip exists: %w", err)
 	}
+
 	return nil
 }
