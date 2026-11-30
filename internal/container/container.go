@@ -28,10 +28,11 @@ import (
 )
 
 type Container struct {
-	Pool      *pgxpool.Pool
-	Router    *apphttp.Server
-	Metrics   *middleware.Metrics
-	Positions *positionsworker.Manager
+	Pool        *pgxpool.Pool
+	Router      *apphttp.Server
+	Metrics     *middleware.Metrics
+	Positions   *positionsworker.Manager
+	PushGateway *push.HTTPGateway
 }
 
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container, error) {
@@ -76,18 +77,28 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 	savePosH := positionsh.NewSaveHandler(log, savePosUC, posManager)
 	listPosH := positionsh.NewListHandler(log, listPosUC)
 
-	server := apphttp.NewServer(log, pool, createH, getH, finishH, savePosH, listPosH)
+	server := apphttp.NewServer(
+		log,
+		pool,
+		createH,
+		getH,
+		finishH,
+		savePosH,
+		listPosH,
+	)
 
 	metrics, err := middleware.NewMetrics()
 	if err != nil {
+		pushGateway.Close()
 		pool.Close()
 		return nil, err
 	}
 
 	return &Container{
-		Pool:      pool,
-		Router:    server,
-		Metrics:   metrics,
-		Positions: posManager,
+		Pool:        pool,
+		Router:      server,
+		Metrics:     metrics,
+		Positions:   posManager,
+		PushGateway: pushGateway,
 	}, nil
 }

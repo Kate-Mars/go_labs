@@ -3,6 +3,7 @@ package positions
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,9 +20,12 @@ type Manager struct {
 	workers int32
 	metrics *telemetry.BusinessMetrics
 
-	scanCancel context.CancelFunc
-	scanDone   chan struct{}
-	workersWg  func()
+	scanCancel    context.CancelFunc
+	workersCancel context.CancelFunc
+
+	scanDone chan struct{}
+	stopDone chan struct{}
+	stopOnce sync.Once
 }
 
 func NewManager(
@@ -50,41 +54,46 @@ func NewManager(
 
 func (m *Manager) Start(parentCtx context.Context) {
 	scanCtx, scanCancel := context.WithCancel(parentCtx)
+	workersCtx, workersCancel := context.WithCancel(parentCtx)
+
 	m.scanCancel = scanCancel
+	m.workersCancel = workersCancel
 	m.scanDone = make(chan struct{})
+	m.stopDone = make(chan struct{})
 
 	go func() {
 		defer close(m.scanDone)
+		defer scanCancel()
+
 		m.scanner.Run(scanCtx)
 	}()
 
-	m.workersWg = Start(parentCtx, int(m.workers), m.worker)
+	waitWorkers := Start(workersCtx, int(m.workers), m.worker)
+
+	go func() {
+		defer close(m.stopDone)
+		defer workersCancel()
+
+		<-m.scanDone
+
+		m.queue.Close()
+		waitWorkers()
+	}()
 }
 
 func (m *Manager) Stop(ctx context.Context) error {
-	if m.scanCancel != nil {
-		m.scanCancel()
-		select {
-		case <-m.scanDone:
-		case <-ctx.Done():
-			m.log.Warn("scanner did not stop in time")
-		}
+	if m.scanCancel == nil {
+		return nil
 	}
 
-	m.queue.Close()
-
-	done := make(chan struct{})
-	go func() {
-		if m.workersWg != nil {
-			m.workersWg()
-		}
-		close(done)
-	}()
+	m.stopOnce.Do(m.scanCancel)
 
 	select {
-	case <-done:
+	case <-m.stopDone:
 		return nil
 	case <-ctx.Done():
+		m.workersCancel()
+		m.log.Warn("positions shutdown timeout", "err", ctx.Err())
 		return ctx.Err()
 	}
 }
@@ -96,7 +105,9 @@ func (m *Manager) Cancel(tripID uuid.UUID) bool {
 				g.Record(context.Background(), int64(m.queue.Len()))
 			}
 		}
+
 		return true
 	}
+
 	return false
 }

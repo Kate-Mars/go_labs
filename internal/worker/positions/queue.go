@@ -10,6 +10,8 @@ import (
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
 
+const enqueueDropped = "dropped"
+
 type Task struct {
 	model.StaleTrip
 	generation uint64
@@ -21,6 +23,7 @@ type Queue struct {
 	items          chan Task
 	inflight       map[uuid.UUID]uint64
 	nextGeneration uint64
+	closed         bool
 }
 
 func NewQueue(size int) *Queue {
@@ -37,6 +40,10 @@ func (q *Queue) TryEnqueue(t model.StaleTrip) string {
 func (q *Queue) tryEnqueue(t model.StaleTrip, scanSpan trace.SpanContext) string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+
+	if q.closed {
+		return enqueueDropped
+	}
 
 	if _, ok := q.inflight[t.TripID]; ok {
 		return "duplicate"
@@ -55,7 +62,7 @@ func (q *Queue) tryEnqueue(t model.StaleTrip, scanSpan trace.SpanContext) string
 		q.inflight[t.TripID] = task.generation
 		return "queued"
 	default:
-		return "dropped"
+		return enqueueDropped
 	}
 }
 
@@ -69,6 +76,10 @@ func (q *Queue) Cancel(tripID uuid.UUID) bool {
 }
 
 func (q *Queue) Take(ctx context.Context) (Task, bool) {
+	if ctx.Err() != nil {
+		return Task{}, false
+	}
+
 	select {
 	case t, ok := <-q.items:
 		return t, ok
@@ -103,5 +114,13 @@ func (q *Queue) Len() int {
 }
 
 func (q *Queue) Close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	if q.closed {
+		return
+	}
+
+	q.closed = true
 	close(q.items)
 }

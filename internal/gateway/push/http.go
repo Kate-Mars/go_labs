@@ -115,3 +115,7 @@ func (g *HTTPGateway) RequestPosition(ctx context.Context, driverID, tripID uuid
 		return fmt.Errorf("push failed: status %d", resp.StatusCode)
 	}
 }
+
+func (g *HTTPGateway) Close() {
+	g.client.CloseIdleConnections()
+}

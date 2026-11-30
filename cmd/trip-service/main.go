@@ -95,27 +95,40 @@ func shutdownAll(
 	traceShutdown telemetry.ShutdownFunc,
 	metricShutdown telemetry.ShutdownFunc,
 ) {
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		cfg.ShutdownTimeout,
+	)
 	defer cancel()
 
 	if srv != nil {
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Error("http shutdown failed", "err", err)
+
+			if err := srv.Close(); err != nil {
+				log.Error("http close failed", "err", err)
+			}
 		}
 	}
 
-	if cnt.Positions != nil {
+	if cnt != nil && cnt.Positions != nil {
 		if err := cnt.Positions.Stop(ctx); err != nil {
 			log.Error("positions manager stop failed", "err", err)
 		}
 	}
+
 	appCancel()
+
+	if cnt != nil && cnt.PushGateway != nil {
+		cnt.PushGateway.Close()
+	}
 
 	if traceShutdown != nil {
 		if err := traceShutdown(ctx); err != nil {
 			log.Error("tracer shutdown failed", "err", err)
 		}
 	}
+
 	if metricShutdown != nil {
 		if err := metricShutdown(ctx); err != nil {
 			log.Error("meter shutdown failed", "err", err)
@@ -123,7 +136,18 @@ func shutdownAll(
 	}
 
 	if cnt != nil && cnt.Pool != nil {
-		cnt.Pool.Close()
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			cnt.Pool.Close()
+		}()
+
+		select {
+		case <-done:
+		case <-ctx.Done():
+			log.Warn("database pool shutdown timeout")
+		}
 	}
 }
 
