@@ -14,6 +14,7 @@ func setEnv(t *testing.T, key, value string) {
 }
 
 func TestLoad_Success(t *testing.T) {
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "LOG_LEVEL", "debug")
@@ -36,6 +37,7 @@ func TestLoad_Success(t *testing.T) {
 }
 
 func TestLoad_MissingHTTPAddr(t *testing.T) {
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
 	setEnv(t, "HTTP_ADDR", "")
 	setEnv(t, "DATABASE_URL", testDBURL)
 
@@ -46,6 +48,7 @@ func TestLoad_MissingHTTPAddr(t *testing.T) {
 }
 
 func TestLoad_MissingDatabaseURL(t *testing.T) {
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", "")
 
@@ -56,6 +59,7 @@ func TestLoad_MissingDatabaseURL(t *testing.T) {
 }
 
 func TestLoad_InvalidShutdownTimeout(t *testing.T) {
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "SHUTDOWN_TIMEOUT", "abc")
@@ -67,6 +71,7 @@ func TestLoad_InvalidShutdownTimeout(t *testing.T) {
 }
 
 func TestLoad_InvalidMaxConns(t *testing.T) {
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "DATABASE_MAX_CONNS", "-1")
@@ -78,6 +83,7 @@ func TestLoad_InvalidMaxConns(t *testing.T) {
 }
 
 func TestLoad_MinGreaterThanMax(t *testing.T) {
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "DATABASE_MAX_CONNS", "2")
