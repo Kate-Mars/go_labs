@@ -225,3 +225,72 @@ func TestWorker_StopsOnContextCancellation(t *testing.T) {
 	cancel()
 	waitDone(t, done)
 }
+
+type panicOnceGateway struct {
+	inner    *fakeGateway
+	panicked bool
+}
+
+func (g *panicOnceGateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
+	if !g.panicked {
+		g.panicked = true
+		panic("simulated push panic")
+	}
+
+	return g.inner.RequestPosition(ctx, driverID, tripID)
+}
+
+func TestWorker_PanicDoesNotStop(t *testing.T) {
+	q := NewQueue(10)
+	gw := &fakeGateway{called: make(chan struct{}, 2)}
+	w := NewWorker(newTestLogger(), q, &panicOnceGateway{inner: gw}, nil, time.Second)
+
+	first := model.StaleTrip{TripID: uuid.New(), DriverID: uuid.New()}
+	second := model.StaleTrip{TripID: uuid.New(), DriverID: uuid.New()}
+
+	if got := q.TryEnqueue(first); got != resultQueued {
+		t.Fatalf("first enqueue = %q, want queued", got)
+	}
+	if got := q.TryEnqueue(second); got != resultQueued {
+		t.Fatalf("second enqueue = %q, want queued", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		w.Run(ctx)
+	}()
+
+	defer func() {
+		cancel()
+		waitDone(t, done)
+	}()
+
+	select {
+	case <-gw.called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker stopped after panic")
+	}
+
+	if got := q.TryEnqueue(first); got != resultQueued {
+		t.Fatalf("reenqueue = %q, want queued", got)
+	}
+
+	q.Close()
+	waitDone(t, done)
+
+	if gw.callCount() != 2 {
+		t.Fatalf("gateway calls = %d, want 2", gw.callCount())
+	}
+	if gw.calls[0] != second.TripID {
+		t.Error("second task was not processed after panic")
+	}
+	if gw.calls[1] != first.TripID {
+		t.Error("first task was not processed after reenqueue")
+	}
+	if got := w.active.Load(); got != 0 {
+		t.Errorf("active workers = %d, want 0", got)
+	}
+}

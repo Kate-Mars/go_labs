@@ -57,6 +57,17 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 func (w *Worker) process(ctx context.Context, task Task) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			w.log.Error(
+				"panic while processing position request",
+				"panic", recovered,
+				"trip_id", task.TripID,
+				"driver_id", task.DriverID,
+			)
+		}
+	}()
+
 	options := []trace.SpanStartOption{
 		trace.WithNewRoot(),
 		trace.WithAttributes(
