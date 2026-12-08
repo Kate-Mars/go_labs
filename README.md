@@ -279,59 +279,104 @@ Middleware `Logging` пишет **одну** запись на запрос по
 
 ### Скриншоты
 
-В папке "docs/screenshots" лежат все необходмые скриншоты пользования Jager и Grafana
+В папке `docs/screenshots/` лежат скриншоты Jaeger и Grafana.
 
 ---
 
 ## Мутационное тестирование (задание со звёздочкой)
 
 Инструмент: [`gremlins`](https://github.com/go-gremlins/gremlins).
+Мутационное тестирование проверяет, обнаруживают ли тесты изменения в коде,
+а не только то, какие строки они выполняют. Проверены обязательные пакеты
+`internal/domain` и `internal/usecase`, дополнительно — HTTP-слой.
 
 ### Запуск
 
-```bash
-make mutate
-```
-
-Или вручную:
+Для запуска нужен установленный `gremlins`. В Makefile предусмотрена команда
+`make mutate`, которая использует `.gremlins.yaml`. В текущей версии репозитория
+этот конфигурационный файл отсутствует, поэтому пакеты можно проверить отдельно:
 
 ```bash
-gremlins unleash ./internal/domain/trip ./internal/usecase/trip/... ./internal/http/trip/... ./internal/http/domainerror
+for package in \
+  internal/domain/trip \
+  internal/usecase/trip/create \
+  internal/usecase/trip/get \
+  internal/usecase/trip/finish \
+  internal/http/trip/create \
+  internal/http/trip/get \
+  internal/http/trip/finish \
+  internal/http/domainerror; do
+  echo "=== $package ==="
+  gremlins unleash "./$package"
+done
 ```
 
-### Результаты
+### Результаты после доработки тестов
 
-| Пакет | Killed | Lived | Not covered | Test efficacy | Mutator coverage |
-|---|---|---|---|---|---|
-| `domain/trip` | 2 | 0 | 0 | 100% | 100% |
-| `usecase/trip/create` | <N> | 0 | 0 | 100% | 100% |
-| `usecase/trip/get` | <N> | 0 | 0 | 100% | 100% |
-| `usecase/trip/finish` | <N> | 0 | 0 | 100% | 100% |
-| `http/trip/create` | 1 | 0 | 0 | 100% | 100% |
-| `http/trip/get` | <N> | 0 | 0 | 100% | 100% |
-| `http/trip/finish` | <N> | 0 | 0 | 100% | 100% |
-| `http/domainerror` | <N> | 0 | 0 | 100% | 100% |
+Данные взяты из сохранённого отчёта [`docs/mutation-after.txt`](docs/mutation-after.txt).
 
-`TIMED OUT` — ограничение `gremlins` на некоторых мутациях (`defer`/`recover`/паника).
-Мутант покрыт тестами, но `gremlins` не смог корректно оценить поведение. В `Test
-efficacy` не учитывается.
+| Пакет | Killed | Lived | Not covered | Timed out | Test efficacy | Mutator coverage |
+|---|---:|---:|---:|---:|---:|---:|
+| `domain/trip` | 2 | 0 | 0 | 0 | 100% | 100% |
+| `usecase/trip/create` | 23 | 0 | 0 | 8 | 100% | 100% |
+| `usecase/trip/get` | 1 | 0 | 0 | 0 | 100% | 100% |
+| `usecase/trip/finish` | 4 | 0 | 0 | 0 | 100% | 100% |
+| `http/trip/create` | 1 | 0 | 0 | 4 | 100% | 100% |
+| `http/trip/get` | 2 | 0 | 0 | 0 | 100% | 100% |
+| `http/trip/finish` | 2 | 0 | 0 | 0 | 100% | 100% |
+| `http/domainerror` | 1 | 0 | 0 | 0 | 100% | 100% |
+| **Итого по domain и usecase** | **30** | **0** | **0** | **8** | — | — |
+| **Итого по всем пакетам** | **36** | **0** | **0** | **12** | — | — |
 
-### Какие мутанты закрыты
+По обязательным пакетам проверено 38 мутантов: 30 убито, 8 завершились по
+таймауту. По всем пакетам — 48 мутантов: 36 убито, 12 завершились по таймауту.
+Мутантов со статусом `Lived` или `Not covered` в отчёте нет.
 
-- `domain/trip` — `validation.go:11` (ветка `Error()` с пустым `Field`).
-  Добавлен `TestValidationError_Error` (2 кейса: с полем и без).
-- `usecase/trip/create` — `validate.go:20,27,30` (границы `price=0`, `lat=±90`,
-  `lng=±180`). Добавлены `TestCreate_PriceZeroIsValid`, `TestCreate_CoordsBoundaries`.
-- `usecase/trip/create` — `usecase.go` (ветки идемпотентности: тело другое,
-  `TripID == nil`, `rec == nil`). Добавлены `TestCreate_WithIdempotency_DifferentBody`,
-  `TestCreate_WithIdempotency_KeyExistsButTripIDNil`, `TestCreate_WithIdempotency_GetReturnsNil`.
-- `http/trip/create` — `handler.go:55` (`IdempotencyKey != nil`), `handler.go:62`
-  (ошибка 500 → Error-лог). Добавлены `TestHandler_Create_WithIdempotencyKey`,
-  `TestHandler_Create_InternalError_LogsError`.
-- `http/trip/{get,finish}` — `handler.go` (ошибка 500 → Error-лог).
-  Добавлены `TestHandler_*_InternalError_LogsError` с `countingHandler`.
+Gremlins показывает `Test efficacy = 100%` и `Mutator coverage = 100%`
+для каждого пакета. Это не означает, что все мутанты убиты: результаты
+`Timed out` не входят в расчёт эффективности. Доля мутантов, для которых
+зафиксирован статус `Killed`, составляет 30/38 (78,9%) по обязательным пакетам
+и 36/48 (75%) по всем проверенным пакетам.
 
-Отчёт: [`docs/mutation-after.txt`](docs/mutation-after.txt).
+### Тесты, усиленные при проверке
+
+| Пакет | Тест | Что проверяет |
+|---|---|---|
+| `domain/trip` | `TestValidationError_Error` | Формирование ошибки валидации с именем поля и без него |
+| `usecase/trip/create` | `TestCreate_PriceZeroIsValid` | Допустимость нулевой стоимости поездки |
+| `usecase/trip/create` | `TestCreate_CoordsBoundaries` | Допустимость граничных координат: широта ±90, долгота ±180 |
+| `usecase/trip/create` | `TestCreate_WithIdempotency_NewKey`, `TestCreate_WithIdempotency_Replay` | Создание поездки с новым ключом и повтор запроса с тем же ключом |
+| `usecase/trip/create` | `TestCreate_Idempotency_DifferentCoordinatesDifferentHash` | Различие хешей даже для близких координат; конфликт при повторном ключе и изменённом теле |
+
+Дополнительно в HTTP-слое есть `TestCreate_RejectsInvalidBodies`,
+`TestHandler_Get_InternalError` и `TestHandler_Finish_InternalError`.
+Они проверяют отклонение некорректных запросов и отсутствие внутренних деталей
+ошибок в HTTP-ответах. Отдельных проверок уровня логирования в этих тестах нет.
+
+В итоговом отчёте отмечены убитые мутации условий в `domain/trip/validation.go`,
+`domain/trip/trip.go`, а также мутации условий и границ в
+`usecase/trip/create/validate.go`. Это подтверждает, что тесты обнаруживают
+изменения соответствующих правил. Без исходного отчёта нельзя точно установить,
+какие из этих мутантов выживали до доработки тестов.
+
+### Разбор оставшихся результатов
+
+Все оставшиеся неопределённые результаты относятся к двум пакетам:
+
+- `usecase/trip/create` — 8 таймаутов при мутациях `CONDITIONALS_NEGATION`
+  в `usecase.go` (строки 55, 59, 70, 79, 100, 107, 114, 117 по отчёту).
+- `http/trip/create` — 4 таймаута при мутациях `CONDITIONALS_NEGATION`
+  в `handler.go` (строки 35, 55, 60, 62 по отчёту).
+
+Таймаут не доказывает, что мутант эквивалентен или убит. Для окончательной
+классификации нужен повторный прогон с увеличенным таймаутом и разбор каждого
+оставшегося случая. Причины таймаутов по сохранённому отчёту не установлены.
+
+### Сравнение до и после
+
+Итоговый отчёт сохранён в [`docs/mutation-after.txt`](docs/mutation-after.txt).
+Отчёт до доработки тестов в текущем репозитории отсутствует, поэтому числовое
+сравнение результатов до и после пока не приведено.
 
 ---
 
@@ -365,5 +410,6 @@ efficacy` не учитывается.
 
 ## Что не сделано
 
-- Мутационное тестирование выполнено; эквивалентные мутанты описаны выше.
+- Для мутационного тестирования осталось восстановить отчёт до доработки тестов,
+  добавить конфигурацию Gremlins для `make mutate` и разобрать результаты `Timed out`.
 - Дополнительных ручек/миграций в ЛР2 нет — требование задания.
