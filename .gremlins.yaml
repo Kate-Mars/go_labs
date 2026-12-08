@@ -1,0 +1,4 @@
+unleash:
+  workers: 1
+  test-cpu: 1
+  timeout-coefficient: 20
