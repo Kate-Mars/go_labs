@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
 
@@ -199,4 +200,20 @@ func TestManager_CancelsWorkersOnShutdownTimeout(t *testing.T) {
 
 	waitDone(t, gw.exited)
 	waitDone(t, m.stopDone)
+}
+
+func TestManager_CancelCountsOnce(t *testing.T) {
+	counts := &staleCounter{values: make(map[string]int64)}
+	gw := &fakeGateway{}
+	m := NewManager(newTestLogger(), &fakeRepo{}, gw, &telemetry.BusinessMetrics{PositionRequests: counts}, time.Hour, time.Minute, 1, 1, 100, time.Second)
+	id := uuid.New()
+	m.queue.TryEnqueue(model.StaleTrip{TripID: id})
+	if !m.Cancel(id) || m.Cancel(id) {
+		t.Fatal("unexpected cancellation")
+	}
+	m.queue.Close()
+	m.worker.Run(context.Background())
+	if counts.values["cancelled"] != 1 || gw.callCount() != 0 {
+		t.Fatalf("metrics=%v pushes=%d", counts.values, gw.callCount())
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
@@ -311,4 +312,37 @@ type rowsHistogram struct {
 
 func (h *rowsHistogram) Record(_ context.Context, value int64, _ ...metric.RecordOption) {
 	h.values = append(h.values, value)
+}
+
+func TestScanner_PriorityEvictionMetrics(t *testing.T) {
+	q := NewQueue(1)
+	newer := model.StaleTrip{TripID: uuid.New(), StaleSince: time.Unix(3, 0)}
+	older := model.StaleTrip{TripID: uuid.New(), StaleSince: time.Unix(1, 0)}
+	q.TryEnqueue(newer)
+	repo := &fakeRepo{trips: []model.StaleTrip{older}}
+	counts := &staleCounter{values: make(map[string]int64)}
+	sc := NewScanner(newTestLogger(), repo, q, &telemetry.BusinessMetrics{StaleChecks: counts}, time.Hour, time.Minute, 100)
+	sc.scan(context.Background())
+	if counts.values[enqueueQueued] != 1 || counts.values[enqueueDropped] != 1 {
+		t.Fatalf("metrics = %v", counts.values)
+	}
+	q.Close()
+	task, ok := q.Take(context.Background())
+	if !ok || task.TripID != older.TripID {
+		t.Fatal("older trip must replace newer trip")
+	}
+}
+
+type staleCounter struct {
+	metric.Int64Counter
+	values map[string]int64
+}
+
+func (c *staleCounter) Add(_ context.Context, value int64, opts ...metric.AddOption) {
+	cfg := metric.NewAddConfig(opts)
+	attrs := cfg.Attributes()
+	result, ok := attrs.Value(attribute.Key("result"))
+	if ok {
+		c.values[result.AsString()] += value
+	}
 }

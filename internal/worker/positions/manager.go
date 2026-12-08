@@ -101,6 +101,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 func (m *Manager) Cancel(tripID uuid.UUID) bool {
 	if m.queue.Cancel(tripID) {
 		if m.metrics != nil {
+			m.metrics.IncPositionRequest(context.Background(), "cancelled")
 			if g := m.metrics.QueueGauge(); g != nil {
 				g.Record(context.Background(), int64(m.queue.Len()))
 			}

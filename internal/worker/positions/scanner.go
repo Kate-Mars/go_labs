@@ -94,22 +94,32 @@ func (s *Scanner) enqueueBatch(ctx context.Context, span trace.Span, batch []mod
 		if ctx.Err() != nil {
 			return true
 		}
-		result := s.queue.tryEnqueue(t, span.SpanContext())
+		result, evicted := s.queue.tryEnqueue(t, span.SpanContext())
 		if s.metrics != nil {
 			s.metrics.IncStaleCheck(ctx, result)
 		}
 		switch result {
 		case enqueueDropped:
-			s.log.Warn("queue is full, dropping stale trip", "trip_id", t.TripID, "driver_id", t.DriverID)
+			s.logDropped(t)
 			return true
-		case enqueueDuplicate:
-		default:
+		case enqueueQueued:
 			if s.metrics != nil {
 				if g := s.metrics.QueueGauge(); g != nil {
 					g.Record(ctx, int64(s.queue.Len()))
 				}
 			}
 		}
+		if evicted != nil {
+			if s.metrics != nil {
+				s.metrics.IncStaleCheck(ctx, enqueueDropped)
+			}
+			s.logDropped(evicted.StaleTrip)
+			return true
+		}
 	}
 	return false
+}
+
+func (s *Scanner) logDropped(t model.StaleTrip) {
+	s.log.Warn("queue is full, dropping stale trip", "trip_id", t.TripID, "driver_id", t.DriverID)
 }

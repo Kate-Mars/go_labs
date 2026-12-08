@@ -53,7 +53,6 @@ func (w *Worker) Run(ctx context.Context) {
 			if w.metrics != nil {
 				w.metrics.IncPositionRequest(ctx, "cancelled")
 			}
-
 			continue
 		}
 
