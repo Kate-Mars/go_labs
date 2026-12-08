@@ -51,6 +51,7 @@ func (w *Worker) Run(ctx context.Context) {
 			if w.metrics != nil {
 				w.metrics.IncPositionRequest(ctx, "cancelled")
 			}
+
 			continue
 		}
 
@@ -120,17 +121,19 @@ func (w *Worker) process(ctx context.Context, task Task) {
 
 	dur := time.Since(start).Seconds()
 
+	result := "success"
+	if err != nil {
+		result = "error"
+	}
+
 	if w.metrics != nil {
-		w.metrics.RecordPositionDuration(ctx, dur)
+		w.metrics.RecordPositionDuration(ctx, dur, result)
+		w.metrics.IncPositionRequest(ctx, result)
 	}
 
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "push request failed")
-
-		if w.metrics != nil {
-			w.metrics.IncPositionRequest(ctx, "error")
-		}
 
 		w.log.Warn(
 			"push request failed",
@@ -140,10 +143,6 @@ func (w *Worker) process(ctx context.Context, task Task) {
 		)
 
 		return
-	}
-
-	if w.metrics != nil {
-		w.metrics.IncPositionRequest(ctx, "success")
 	}
 
 	span.SetStatus(codes.Ok, "")

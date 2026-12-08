@@ -153,11 +153,11 @@ func (m *BusinessMetrics) IncPositionRequest(ctx context.Context, result string)
 	m.PositionRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 }
 
-func (m *BusinessMetrics) RecordPositionDuration(ctx context.Context, seconds float64) {
+func (m *BusinessMetrics) RecordPositionDuration(ctx context.Context, seconds float64, result string) {
 	if m == nil || m.PositionDuration == nil {
 		return
 	}
-	m.PositionDuration.Record(ctx, seconds)
+	m.PositionDuration.Record(ctx, seconds, metric.WithAttributes(attribute.String("result", result)))
 }
 
 func (m *BusinessMetrics) QueueGauge() metric.Int64Gauge {
