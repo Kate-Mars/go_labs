@@ -231,9 +231,18 @@ func TestRepo_FindStale(t *testing.T) {
 		t.Fatalf("Finish done: %v", err)
 	}
 
-	stales, err := r.FindStale(ctx, time.Minute)
-	if err != nil {
-		t.Fatalf("FindStale: %v", err)
+	var stales []model.StaleTrip
+	var after *model.StaleTrip
+	for {
+		page, err := r.FindStale(ctx, time.Minute, 100, after)
+		if err != nil {
+			t.Fatalf("FindStale: %v", err)
+		}
+		stales = append(stales, page...)
+		if len(page) < 100 {
+			break
+		}
+		after = &page[len(page)-1]
 	}
 
 	var foundStale bool

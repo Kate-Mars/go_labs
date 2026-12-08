@@ -62,6 +62,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		cfg.PositionStaleAfter,
 		cfg.PositionWorkers,
 		cfg.PositionQueueSize,
+		cfg.PositionScanBatchSize,
 		cfg.PushRequestTimeout,
 	)
 

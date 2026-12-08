@@ -33,6 +33,7 @@ type Config struct {
 	PositionStaleAfter    time.Duration
 	PositionWorkers       int32
 	PositionQueueSize     int32
+	PositionScanBatchSize int32
 
 	PushHTTPURL        string
 	PushRequestTimeout time.Duration
@@ -97,6 +98,9 @@ func Load() (*Config, error) {
 	if cfg.PositionQueueSize, err = getEnvInt32("POSITION_QUEUE_SIZE", 100); err != nil {
 		return nil, err
 	}
+	if cfg.PositionScanBatchSize, err = getEnvInt32("POSITION_SCAN_BATCH_SIZE", 100); err != nil {
+		return nil, err
+	}
 	if cfg.PushRequestTimeout, err = getEnvDuration("PUSH_REQUEST_TIMEOUT", time.Second); err != nil {
 		return nil, err
 	}
@@ -138,6 +142,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.PositionQueueSize <= 0 {
 		return nil, fmt.Errorf("POSITION_QUEUE_SIZE must be > 0, got %d", cfg.PositionQueueSize)
+	}
+	if cfg.PositionScanBatchSize <= 0 {
+		return nil, fmt.Errorf("POSITION_SCAN_BATCH_SIZE must be > 0, got %d", cfg.PositionScanBatchSize)
 	}
 	if cfg.PushRequestTimeout <= 0 {
 		return nil, fmt.Errorf("PUSH_REQUEST_TIMEOUT must be > 0, got %s", cfg.PushRequestTimeout)

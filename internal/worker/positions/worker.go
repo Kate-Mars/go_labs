@@ -3,6 +3,7 @@ package positions
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,9 +68,13 @@ func (w *Worker) process(ctx context.Context, task Task) {
 			w.log.Error(
 				"panic while processing position request",
 				"panic", recovered,
+				"stack", string(debug.Stack()),
 				"trip_id", task.TripID,
 				"driver_id", task.DriverID,
 			)
+			if w.metrics != nil {
+				w.metrics.IncPositionRequest(ctx, "error")
+			}
 		}
 	}()
 

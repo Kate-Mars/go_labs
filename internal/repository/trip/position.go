@@ -83,14 +83,21 @@ func (r *Repo) ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.Pos
 	return out, rows.Err()
 }
 
-func (r *Repo) FindStale(ctx context.Context, staleAfter time.Duration) ([]model.StaleTrip, error) {
-	q, args, err := r.sb.
+func (r *Repo) FindStale(ctx context.Context, staleAfter time.Duration, limit int, after *model.StaleTrip) ([]model.StaleTrip, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("stale trip limit must be positive: %d", limit)
+	}
+	builder := r.sb.
 		Select("id", "driver_id", "COALESCE(last_position_at, started_at) AS stale_since").
 		From(tableTrips).
-		Where(squirrel.Eq{"status": statusActive}).
+		Where("status = 'active'").
 		Where("COALESCE(last_position_at, started_at) < now() - make_interval(secs => ?)", staleAfter.Seconds()).
-		OrderBy("COALESCE(last_position_at, started_at) ASC").
-		ToSql()
+		OrderBy("COALESCE(last_position_at, started_at) ASC", "id ASC").
+		Limit(uint64(limit))
+	if after != nil {
+		builder = builder.Where("(COALESCE(last_position_at, started_at), id) > (?, ?)", after.StaleSince, after.TripID)
+	}
+	q, args, err := builder.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build find stale: %w", err)
 	}

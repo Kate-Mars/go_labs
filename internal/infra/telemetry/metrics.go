@@ -16,6 +16,7 @@ type BusinessMetrics struct {
 	PositionsSaved metric.Int64Counter
 
 	StaleChecks      metric.Int64Counter
+	StaleRowsRead    metric.Int64Histogram
 	PositionRequests metric.Int64Counter
 	PositionDuration metric.Float64Histogram
 
@@ -41,6 +42,10 @@ func NewBusinessMetrics(pool *pgxpool.Pool) (*BusinessMetrics, error) {
 		return nil, err
 	}
 	staleChecks, err := meter.Int64Counter("tripgo.stale_checks", metric.WithDescription("Stale trip checks by result"))
+	if err != nil {
+		return nil, err
+	}
+	staleRowsRead, err := meter.Int64Histogram("tripgo.stale_checks.rows_read", metric.WithDescription("Rows read per stale scan tick"))
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +92,7 @@ func NewBusinessMetrics(pool *pgxpool.Pool) (*BusinessMetrics, error) {
 		TripsCompleted:   completed,
 		PositionsSaved:   positionsSaved,
 		StaleChecks:      staleChecks,
+		StaleRowsRead:    staleRowsRead,
 		PositionRequests: positionRequests,
 		PositionDuration: positionDuration,
 		QueueSize:        queueSize,
@@ -101,6 +107,7 @@ func NewNoopBusinessMetrics() *BusinessMetrics {
 	completed, _ := meter.Int64Counter("tripgo.trips.completed")
 	positionsSaved, _ := meter.Int64Counter("tripgo.positions.saved")
 	staleChecks, _ := meter.Int64Counter("tripgo.stale_checks")
+	staleRowsRead, _ := meter.Int64Histogram("tripgo.stale_checks.rows_read")
 	positionRequests, _ := meter.Int64Counter("tripgo.position_requests")
 	positionDuration, _ := meter.Float64Histogram("tripgo.position_requests.duration")
 	queueSize, _ := meter.Int64Gauge("tripgo.position_requests.queue.size")
@@ -111,6 +118,7 @@ func NewNoopBusinessMetrics() *BusinessMetrics {
 		TripsCompleted:   completed,
 		PositionsSaved:   positionsSaved,
 		StaleChecks:      staleChecks,
+		StaleRowsRead:    staleRowsRead,
 		PositionRequests: positionRequests,
 		PositionDuration: positionDuration,
 		QueueSize:        queueSize,
@@ -179,4 +187,10 @@ func (m *BusinessMetrics) Shutdown() error {
 		return nil
 	}
 	return m.registration.Unregister()
+}
+
+func (m *BusinessMetrics) RecordStaleRowsRead(ctx context.Context, count int64) {
+	if m != nil && m.StaleRowsRead != nil {
+		m.StaleRowsRead.Record(ctx, count)
+	}
 }

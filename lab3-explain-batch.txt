@@ -1,0 +1,20 @@
+ANALYZE
+                                                                                                                                                QUERY PLAN                                                                                                                                                 
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=10.74..10.80 rows=25 width=40) (actual time=1.120..1.131 rows=100 loops=1)
+   Buffers: shared hit=6
+   ->  Sort  (cost=10.74..10.80 rows=25 width=40) (actual time=1.118..1.123 rows=100 loops=1)
+         Sort Key: (COALESCE(last_position_at, started_at)), id
+         Sort Method: quicksort  Memory: 33kB
+         Buffers: shared hit=6
+         ->  Bitmap Heap Scan on trips  (cost=4.53..10.16 rows=25 width=40) (actual time=0.733..0.773 rows=125 loops=1)
+               Recheck Cond: ((COALESCE(last_position_at, started_at) < (now() - '00:01:00'::interval)) AND (ROW(COALESCE(last_position_at, started_at), id) > ROW('2026-11-30 19:56:41.59131+00'::timestamp with time zone, 'ee98e320-3e4c-41da-a48f-d9f471cc4189'::uuid)) AND (status = 'active'::text))
+               Heap Blocks: exact=3
+               Buffers: shared hit=6
+               ->  Bitmap Index Scan on trips_stale_active_idx  (cost=0.00..4.52 rows=25 width=0) (actual time=0.673..0.673 rows=142 loops=1)
+                     Index Cond: ((COALESCE(last_position_at, started_at) < (now() - '00:01:00'::interval)) AND (ROW(COALESCE(last_position_at, started_at), id) > ROW('2026-11-30 19:56:41.59131+00'::timestamp with time zone, 'ee98e320-3e4c-41da-a48f-d9f471cc4189'::uuid)))
+                     Buffers: shared hit=3
+ Planning Time: 0.382 ms
+ Execution Time: 2.199 ms
+(15 rows)
+

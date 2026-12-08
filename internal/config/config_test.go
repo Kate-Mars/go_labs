@@ -94,3 +94,30 @@ func TestLoad_MinGreaterThanMax(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 }
+
+func TestLoad_PositionScanBatchSize(t *testing.T) {
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("DATABASE_URL", testDBURL)
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	for _, tc := range []struct {
+		value string
+		want  int32
+	}{{"", 100}, {"250", 250}, {"0", 0}, {"-1", 0}, {"abc", 0}} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("POSITION_SCAN_BATCH_SIZE", tc.value)
+			cfg, err := config.Load()
+			if tc.want == 0 {
+				if err == nil {
+					t.Fatal("expected invalid batch size error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.PositionScanBatchSize != tc.want {
+				t.Fatalf("batch size = %d, want %d", cfg.PositionScanBatchSize, tc.want)
+			}
+		})
+	}
+}

@@ -35,10 +35,11 @@ func NewManager(
 	checkInterval, staleAfter time.Duration,
 	workers int32,
 	queueSize int32,
+	batchSize int32,
 	pushTimeout time.Duration,
 ) *Manager {
 	q := NewQueue(int(queueSize))
-	scanner := NewScanner(log, repo, q, metrics, checkInterval, staleAfter)
+	scanner := NewScanner(log, repo, q, metrics, checkInterval, staleAfter, int(batchSize))
 	worker := NewWorker(log, q, gw, metrics, pushTimeout)
 
 	return &Manager{

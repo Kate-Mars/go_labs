@@ -32,6 +32,7 @@ func TestManager_StartStop(t *testing.T) {
 		time.Minute,
 		2,
 		10,
+		100,
 		time.Second,
 	)
 
@@ -92,6 +93,7 @@ func TestManager_DrainsQueueOnStop(t *testing.T) {
 		time.Minute,
 		2,
 		n,
+		100,
 		time.Second,
 	)
 
@@ -165,6 +167,7 @@ func TestManager_CancelsWorkersOnShutdownTimeout(t *testing.T) {
 		time.Minute,
 		1,
 		10,
+		100,
 		time.Hour,
 	)
 

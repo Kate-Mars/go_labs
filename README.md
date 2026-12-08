@@ -409,6 +409,7 @@ internal/
 | `POSITION_STALE_AFTER` | `60s` | Допустимое время без новых координат |
 | `POSITION_WORKERS` | `4` | Количество воркеров |
 | `POSITION_QUEUE_SIZE` | `100` | Размер очереди |
+| `POSITION_SCAN_BATCH_SIZE` | `100` | Размер порции выборки |
 | `PUSH_HTTP_URL` | из `.env` | Адрес Push Service |
 | `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут HTTP-запроса в Push Service |
 
@@ -424,9 +425,9 @@ flowchart LR
     H[SavePosition] -->|Cancel| Q
 ```
 
-Сканер работает в отдельной горутине с `time.Ticker`. На каждом тике он выбирает активные поездки, по которым давно не было координат, и передаёт их в очередь. Проверки выполняются последовательно.
+Сканер работает в отдельной горутине с `time.Ticker`. На каждом тике он выбирает устаревшие активные поездки порциями по `POSITION_SCAN_BATCH_SIZE`. Продолжение — по ключу `(stale_since, id)` без OFFSET. При первом `dropped` сканирование прекращается; следующий тик начинается заново. Проверки выполняются последовательно.
 
-Для очереди используется буферизованный канал и `map[uuid.UUID]struct{}` под мьютексом. Map нужна, чтобы одна поездка не обрабатывалась несколькими воркерами одновременно. При постановке задачи возможны три результата: `queued`, `duplicate` и `dropped`.
+Для очереди используется буферизованный канал и `map[uuid.UUID]taskState` под мьютексом. Map нужна, чтобы одна поездка не обрабатывалась несколькими воркерами одновременно. При постановке задачи возможны три результата: `queued`, `duplicate` и `dropped`.
 
 Если очередь заполнена, сканер не ждёт освобождения места. Задача пропускается, результат записывается в метрики и лог. Если координаты так и не поступят, поездка снова попадёт в выборку на следующем тике.
 
@@ -441,20 +442,22 @@ SELECT id, driver_id, COALESCE(last_position_at, started_at) AS stale_since
 FROM trips
 WHERE status = 'active'
   AND COALESCE(last_position_at, started_at) < now() - make_interval(secs => $1)
-ORDER BY COALESCE(last_position_at, started_at) ASC;
+-- Для следующей порции: AND (COALESCE(last_position_at, started_at), id) > ($2, $3)
+ORDER BY COALESCE(last_position_at, started_at) ASC, id ASC
+LIMIT 100;
 ```
 
 Под эту выборку добавлен частичный индекс по активным поездкам:
 
 ```sql
 CREATE INDEX CONCURRENTLY trips_stale_active_idx
-    ON trips (COALESCE(last_position_at, started_at))
+    ON trips (COALESCE(last_position_at, started_at), id)
     WHERE status = 'active';
 ```
 
 ### Проверка плана запроса
 
-В переданном отчёте `EXPLAIN (ANALYZE)` на 50 000 строк получен следующий план:
+До перехода на батчи в отчёте `EXPLAIN (ANALYZE)` на 50 000 строк получен следующий план:
 
 ```text
  Sort  (cost=4759.69..4818.35 rows=23464 width=40) (actual time=27.338..32.570 rows=38611 loops=1)
@@ -469,7 +472,9 @@ CREATE INDEX CONCURRENTLY trips_stale_active_idx
  Execution Time: 34.344 ms
 ```
 
-В этом плане используется `Bitmap Index Scan` по `trips_stale_active_idx`. Полного перебора таблицы нет. Время выполнения — 34.344 мс.
+В историческом плане используется `Bitmap Index Scan` по `trips_stale_active_idx`. Полного перебора таблицы нет. Время выполнения — 34.344 мс.
+
+Для нового запроса с продолжением выполните `psql "$DATABASE_URL" -f scripts/lab3-explain-batch.sql` на тестовой базе с несколькими тысячами поездок и приложите фактический план к PR.
 
 ## Observability в ЛР3
 
@@ -480,6 +485,7 @@ CREATE INDEX CONCURRENTLY trips_stale_active_idx
 | `tripgo.trips.active` | Количество активных поездок |
 | `tripgo.positions.saved` | Количество сохранённых координат |
 | `tripgo.stale_checks` | Результаты постановки задач в очередь |
+| `tripgo.stale_checks.rows_read` | Гистограмма числа прочитанных строк за тик |
 | `tripgo.position_requests` | Количество запросов координат |
 | `tripgo.position_requests.duration` | Длительность push-запросов |
 | `tripgo.position_requests.queue.size` | Размер очереди |

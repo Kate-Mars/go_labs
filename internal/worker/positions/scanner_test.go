@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
+	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
 
@@ -51,7 +53,7 @@ type fakeRepo struct {
 	calls int
 }
 
-func (f *fakeRepo) FindStale(ctx context.Context, staleAfter time.Duration) ([]model.StaleTrip, error) {
+func (f *fakeRepo) FindStale(ctx context.Context, staleAfter time.Duration, limit int, after *model.StaleTrip) ([]model.StaleTrip, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -61,8 +63,18 @@ func (f *fakeRepo) FindStale(ctx context.Context, staleAfter time.Duration) ([]m
 		return nil, f.err
 	}
 
-	out := make([]model.StaleTrip, len(f.trips))
-	copy(out, f.trips)
+	start := 0
+	if after != nil {
+		for start < len(f.trips) && f.trips[start].TripID != after.TripID {
+			start++
+		}
+		if start < len(f.trips) {
+			start++
+		}
+	}
+	end := min(start+limit, len(f.trips))
+	out := make([]model.StaleTrip, end-start)
+	copy(out, f.trips[start:end])
 
 	return out, nil
 }
@@ -109,6 +121,7 @@ func TestScanner_ManualTicker(t *testing.T) {
 		nil,
 		time.Hour,
 		time.Minute,
+		100,
 	)
 
 	ticker := newFakeTicker()
@@ -157,6 +170,7 @@ func TestScanner_EnqueuesStaleTrips(t *testing.T) {
 		nil,
 		time.Hour,
 		time.Minute,
+		100,
 	)
 
 	sc.scan(context.Background())
@@ -180,6 +194,7 @@ func TestScanner_DuplicateOnNextTick(t *testing.T) {
 		nil,
 		time.Hour,
 		time.Minute,
+		100,
 	)
 
 	ctx := context.Background()
@@ -212,6 +227,7 @@ func TestScanner_DoesNotBlockWhenQueueFull(t *testing.T) {
 		nil,
 		time.Hour,
 		time.Minute,
+		100,
 	)
 
 	done := make(chan struct{})
@@ -239,6 +255,7 @@ func TestScanner_FindStaleErrorDoesNotPanic(t *testing.T) {
 		nil,
 		time.Hour,
 		time.Minute,
+		100,
 	)
 
 	sc.scan(context.Background())
@@ -246,4 +263,52 @@ func TestScanner_FindStaleErrorDoesNotPanic(t *testing.T) {
 	if q.Len() != 0 {
 		t.Errorf("queue len = %d, want 0", q.Len())
 	}
+}
+
+func TestScanner_Batches(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		capacity, wantCalls, wantQueued int
+		wantRows                        int64
+	}{
+		{"all", 250, 3, 250, 250}, {"full", 50, 1, 50, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trips := make([]model.StaleTrip, 250)
+			for i := range trips {
+				trips[i] = model.StaleTrip{TripID: uuid.New(), DriverID: uuid.New(), StaleSince: time.Unix(int64(i), 0)}
+			}
+			repo := &fakeRepo{trips: trips}
+			q := NewQueue(tc.capacity)
+			histogram := &rowsHistogram{}
+			metrics := &telemetry.BusinessMetrics{StaleRowsRead: histogram}
+			sc := NewScanner(newTestLogger(), repo, q, metrics, time.Hour, time.Minute, 100)
+			sc.scan(context.Background())
+			if repo.callCount() != tc.wantCalls {
+				t.Fatalf("queries = %d, want %d", repo.callCount(), tc.wantCalls)
+			}
+			if q.Len() != tc.wantQueued {
+				t.Fatalf("queue = %d, want %d", q.Len(), tc.wantQueued)
+			}
+			if len(histogram.values) != 1 || histogram.values[0] != tc.wantRows {
+				t.Fatalf("rows_read = %v, want [%d]", histogram.values, tc.wantRows)
+			}
+			q.Close()
+			for i := 0; i < tc.wantQueued; i++ {
+				task, ok := q.Take(context.Background())
+				if !ok || task.TripID != trips[i].TripID {
+					t.Fatalf("unexpected task at %d", i)
+				}
+			}
+		})
+	}
+}
+
+type rowsHistogram struct {
+	metric.Int64Histogram
+	values []int64
+}
+
+func (h *rowsHistogram) Record(_ context.Context, value int64, _ ...metric.RecordOption) {
+	h.values = append(h.values, value)
 }

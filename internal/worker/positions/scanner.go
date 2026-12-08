@@ -8,13 +8,14 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
 
 type staleRepo interface {
-	FindStale(ctx context.Context, staleAfter time.Duration) ([]model.StaleTrip, error)
+	FindStale(ctx context.Context, staleAfter time.Duration, limit int, after *model.StaleTrip) ([]model.StaleTrip, error)
 }
 
 type Scanner struct {
@@ -24,10 +25,11 @@ type Scanner struct {
 	metrics    *telemetry.BusinessMetrics
 	interval   time.Duration
 	staleAfter time.Duration
+	batchSize  int
 	newTicker  func(time.Duration) Ticker
 }
 
-func NewScanner(log *slog.Logger, repo staleRepo, q *Queue, m *telemetry.BusinessMetrics, interval, staleAfter time.Duration) *Scanner {
+func NewScanner(log *slog.Logger, repo staleRepo, q *Queue, m *telemetry.BusinessMetrics, interval, staleAfter time.Duration, batchSize int) *Scanner {
 	return &Scanner{
 		log:        log,
 		repo:       repo,
@@ -36,6 +38,7 @@ func NewScanner(log *slog.Logger, repo staleRepo, q *Queue, m *telemetry.Busines
 		interval:   interval,
 		staleAfter: staleAfter,
 		newTicker:  newRealTicker,
+		batchSize:  batchSize,
 	}
 }
 
@@ -61,41 +64,52 @@ func (s *Scanner) scan(ctx context.Context) {
 		Start(ctx, "positions.scan")
 	defer span.End()
 
-	stale, err := s.repo.FindStale(ctx, s.staleAfter)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "find stale trips failed")
-
-		s.log.Error("find stale trips failed", "err", err)
-		return
+	var rowsRead int
+	defer func() {
+		span.SetAttributes(attribute.Int("positions.stale_count", rowsRead))
+		if s.metrics != nil {
+			s.metrics.RecordStaleRowsRead(ctx, int64(rowsRead))
+		}
+	}()
+	var after *model.StaleTrip
+	for ctx.Err() == nil {
+		batch, err := s.repo.FindStale(ctx, s.staleAfter, s.batchSize, after)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "find stale trips failed")
+			s.log.Error("find stale trips failed", "err", err)
+			return
+		}
+		rowsRead += len(batch)
+		if s.enqueueBatch(ctx, span, batch) || len(batch) < s.batchSize {
+			span.SetStatus(codes.Ok, "")
+			return
+		}
+		after = &batch[len(batch)-1]
 	}
+}
 
-	span.SetAttributes(
-		attribute.Int("positions.stale_count", len(stale)),
-	)
-
-	for _, t := range stale {
+func (s *Scanner) enqueueBatch(ctx context.Context, span trace.Span, batch []model.StaleTrip) bool {
+	for _, t := range batch {
+		if ctx.Err() != nil {
+			return true
+		}
 		result := s.queue.tryEnqueue(t, span.SpanContext())
-
 		if s.metrics != nil {
 			s.metrics.IncStaleCheck(ctx, result)
 		}
-
 		switch result {
-		case "queued":
+		case enqueueDropped:
+			s.log.Warn("queue is full, dropping stale trip", "trip_id", t.TripID, "driver_id", t.DriverID)
+			return true
+		case enqueueDuplicate:
+		default:
 			if s.metrics != nil {
 				if g := s.metrics.QueueGauge(); g != nil {
 					g.Record(ctx, int64(s.queue.Len()))
 				}
 			}
-		case enqueueDropped:
-			s.log.Warn(
-				"queue is full, dropping stale trip",
-				"trip_id", t.TripID,
-				"driver_id", t.DriverID,
-			)
 		}
 	}
-
-	span.SetStatus(codes.Ok, "")
+	return false
 }
