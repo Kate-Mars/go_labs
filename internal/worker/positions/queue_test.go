@@ -19,7 +19,7 @@ func TestQueue_Deduplication(t *testing.T) {
 	if got := q.TryEnqueue(task); got != resultQueued {
 		t.Errorf("first enqueue = %q, want queued", got)
 	}
-	if got := q.TryEnqueue(task); got != "duplicate" {
+	if got := q.TryEnqueue(task); got != enqueueDuplicate {
 		t.Errorf("second enqueue = %q, want duplicate", got)
 	}
 }
@@ -97,7 +97,7 @@ func TestQueue_CancelAndReenqueue(t *testing.T) {
 		t.Fatal("expected old task")
 	}
 
-	if q.IsInflight(oldTask) {
+	if q.Begin(oldTask) {
 		t.Fatal("cancelled task must not be active")
 	}
 
@@ -110,7 +110,7 @@ func TestQueue_CancelAndReenqueue(t *testing.T) {
 		t.Fatal("expected new task")
 	}
 
-	if !q.IsInflight(newTask) {
+	if !q.Begin(newTask) {
 		t.Fatal("new task must remain active")
 	}
 
@@ -120,5 +120,35 @@ func TestQueue_CancelAndReenqueue(t *testing.T) {
 
 	if q.IsInflight(newTask) {
 		t.Fatal("completed task must not remain active")
+	}
+}
+
+func TestQueue_CancelDuringProcessing(t *testing.T) {
+	q := NewQueue(10)
+	trip := model.StaleTrip{TripID: uuid.New()}
+
+	if got := q.TryEnqueue(trip); got != resultQueued {
+		t.Fatalf("enqueue = %q, want queued", got)
+	}
+
+	task, ok := q.Take(context.Background())
+	if !ok || !q.Begin(task) {
+		t.Fatal("expected processing task")
+	}
+
+	if q.Begin(task) {
+		t.Fatal("task must not begin twice")
+	}
+	if q.Cancel(trip.TripID) {
+		t.Fatal("processing task must not be cancelled")
+	}
+	if got := q.TryEnqueue(trip); got != enqueueDuplicate {
+		t.Fatalf("enqueue during processing = %q, want duplicate", got)
+	}
+	if !q.Done(task) {
+		t.Fatal("processing task must complete")
+	}
+	if got := q.TryEnqueue(trip); got != resultQueued {
+		t.Fatalf("enqueue after Done = %q, want queued", got)
 	}
 }

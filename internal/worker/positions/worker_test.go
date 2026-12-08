@@ -294,3 +294,64 @@ func TestWorker_PanicDoesNotStop(t *testing.T) {
 		t.Errorf("active workers = %d, want 0", got)
 	}
 }
+
+func TestWorker_CancelDuringPushDoesNotAllowDuplicate(t *testing.T) {
+	q := NewQueue(10)
+	gw := &fakeGateway{}
+	counting := &countingGateway{
+		inner:   gw,
+		entered: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	w := NewWorker(newTestLogger(), q, counting, nil, 10*time.Second)
+	first := model.StaleTrip{TripID: uuid.New(), DriverID: uuid.New()}
+	second := model.StaleTrip{TripID: uuid.New(), DriverID: uuid.New()}
+
+	if got := q.TryEnqueue(first); got != resultQueued {
+		t.Fatalf("first enqueue = %q, want queued", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	wait := Start(ctx, 2, w)
+	defer func() {
+		cancel()
+		wait()
+	}()
+
+	select {
+	case <-counting.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first worker did not start push")
+	}
+
+	if q.Cancel(first.TripID) {
+		t.Fatal("must not cancel an ongoing push")
+	}
+	if got := q.TryEnqueue(first); got != enqueueDuplicate {
+		t.Fatalf("enqueue during push = %q, want duplicate", got)
+	}
+	if got := q.TryEnqueue(second); got != resultQueued {
+		t.Fatalf("second enqueue = %q, want queued", got)
+	}
+
+	select {
+	case <-counting.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second worker did not start push")
+	}
+
+	q.Close()
+	close(counting.release)
+	wait()
+
+	if gw.callCount() != 2 {
+		t.Fatalf("gateway calls = %d, want 2", gw.callCount())
+	}
+	seen := make(map[uuid.UUID]int, 2)
+	for _, id := range gw.calls {
+		seen[id]++
+	}
+	if seen[first.TripID] != 1 || seen[second.TripID] != 1 {
+		t.Fatalf("expected one push per trip, got %v", seen)
+	}
+}

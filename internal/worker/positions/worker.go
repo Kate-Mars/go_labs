@@ -47,7 +47,7 @@ func (w *Worker) Run(ctx context.Context) {
 			}
 		}
 
-		if !w.queue.IsInflight(task) {
+		if !w.queue.Begin(task) {
 			continue
 		}
 
