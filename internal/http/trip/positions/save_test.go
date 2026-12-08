@@ -2,7 +2,6 @@ package positions_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,8 +9,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/mock/gomock"
 
 	api "github.com/Kate-Mars/go_labs/internal/generated"
 	"github.com/Kate-Mars/go_labs/internal/http/trip/positions"
@@ -24,42 +25,35 @@ const (
 	maxBodySize       = 1 << 20
 )
 
-type fakeUC struct {
-	called bool
-	input  saveuc.Input
-	err    error
+func positionInput(tripID uuid.UUID, latitude, longitude float64) saveuc.Input {
+	return saveuc.Input{
+		TripID:     tripID,
+		Latitude:   latitude,
+		Longitude:  longitude,
+		RecordedAt: time.Date(2026, time.November, 27, 12, 0, 0, 0, time.UTC),
+	}
 }
 
-func (f *fakeUC) Do(ctx context.Context, in saveuc.Input) (model.Position, error) {
-	f.called = true
-	f.input = in
-
-	if f.err != nil {
-		return model.Position{}, f.err
-	}
-
+func savedPosition(in saveuc.Input) model.Position {
 	return model.Position{
 		ID:         1,
 		TripID:     in.TripID,
 		Latitude:   in.Latitude,
 		Longitude:  in.Longitude,
 		RecordedAt: in.RecordedAt,
-	}, nil
-}
-
-type fakeCanceller struct {
-	called bool
-}
-
-func (f *fakeCanceller) Cancel(tripID uuid.UUID) bool {
-	f.called = true
-	return true
+	}
 }
 
 func TestSaveHandler_CancelsOnSuccess(t *testing.T) {
 	tripID := uuid.New()
-	c := &fakeCanceller{}
-	uc := &fakeUC{}
+	ctrl := gomock.NewController(t)
+	uc := NewMocksaveUsecase(ctrl)
+	c := NewMockpositionCanceller(ctrl)
+	in := positionInput(tripID, 59.9, 30.3)
+	gomock.InOrder(
+		uc.EXPECT().Do(gomock.Any(), in).Return(savedPosition(in), nil),
+		c.EXPECT().Cancel(tripID).Return(true),
+	)
 	h := positions.NewSaveHandler(slog.Default(), uc, c)
 
 	req := httptest.NewRequest(
@@ -74,14 +68,6 @@ func TestSaveHandler_CancelsOnSuccess(t *testing.T) {
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201, body = %s", rec.Code, rec.Body.String())
-	}
-
-	if !uc.called {
-		t.Error("expected usecase to be called")
-	}
-
-	if !c.called {
-		t.Error("expected Cancel to be called after successful save")
 	}
 }
 
@@ -175,8 +161,9 @@ func TestSaveHandler_InvalidRequest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tripID := uuid.New()
-			uc := &fakeUC{}
-			c := &fakeCanceller{}
+			ctrl := gomock.NewController(t)
+			uc := NewMocksaveUsecase(ctrl)
+			c := NewMockpositionCanceller(ctrl)
 
 			h := positions.NewSaveHandler(slog.Default(), uc, c)
 
@@ -203,22 +190,20 @@ func TestSaveHandler_InvalidRequest(t *testing.T) {
 			if problem.Code != "invalid_request" {
 				t.Errorf("code = %q, want invalid_request", problem.Code)
 			}
-
-			if uc.called {
-				t.Error("usecase must not be called for invalid request")
-			}
-
-			if c.called {
-				t.Error("Cancel must not be called for invalid request")
-			}
 		})
 	}
 }
 
 func TestSaveHandler_AcceptsZeroCoordinates(t *testing.T) {
 	tripID := uuid.New()
-	uc := &fakeUC{}
-	c := &fakeCanceller{}
+	ctrl := gomock.NewController(t)
+	uc := NewMocksaveUsecase(ctrl)
+	c := NewMockpositionCanceller(ctrl)
+	in := positionInput(tripID, 0, 0)
+	gomock.InOrder(
+		uc.EXPECT().Do(gomock.Any(), in).Return(savedPosition(in), nil),
+		c.EXPECT().Cancel(tripID).Return(true),
+	)
 
 	h := positions.NewSaveHandler(slog.Default(), uc, c)
 
@@ -237,28 +222,16 @@ func TestSaveHandler_AcceptsZeroCoordinates(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201, body = %s", rec.Code, rec.Body.String())
 	}
-
-	if !uc.called {
-		t.Fatal("expected usecase to be called")
-	}
-
-	if uc.input.Latitude != 0 || uc.input.Longitude != 0 {
-		t.Error("expected zero coordinates")
-	}
-
-	if !c.called {
-		t.Error("expected Cancel to be called")
-	}
 }
 
 func TestSaveHandler_DoesNotCancelOnError(t *testing.T) {
 	tripID := uuid.New()
 
-	uc := &fakeUC{
-		err: errors.New("save failed"),
-	}
-
-	c := &fakeCanceller{}
+	ctrl := gomock.NewController(t)
+	uc := NewMocksaveUsecase(ctrl)
+	c := NewMockpositionCanceller(ctrl)
+	in := positionInput(tripID, 59.9, 30.3)
+	uc.EXPECT().Do(gomock.Any(), in).Return(model.Position{}, errors.New("save failed"))
 
 	h := positions.NewSaveHandler(slog.Default(), uc, c)
 
@@ -274,13 +247,5 @@ func TestSaveHandler_DoesNotCancelOnError(t *testing.T) {
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500, body = %s", rec.Code, rec.Body.String())
-	}
-
-	if !uc.called {
-		t.Error("expected usecase to be called")
-	}
-
-	if c.called {
-		t.Error("Cancel must not be called after failed save")
 	}
 }
