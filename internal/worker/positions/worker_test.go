@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
+	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 	model "github.com/Kate-Mars/go_labs/internal/model/trip"
 )
 
@@ -145,6 +147,19 @@ func (c *countingGateway) RequestPosition(ctx context.Context, driverID, tripID 
 	return c.inner.RequestPosition(ctx, driverID, tripID)
 }
 
+type recordingWorkersGauge struct {
+	metric.Int64Gauge
+	mu     sync.Mutex
+	values []int64
+}
+
+func (g *recordingWorkersGauge) Record(_ context.Context, value int64, _ ...metric.RecordOption) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.values = append(g.values, value)
+}
+
 func TestWorker_PoolProcessesN(t *testing.T) {
 	const (
 		n       = 20
@@ -160,11 +175,15 @@ func TestWorker_PoolProcessesN(t *testing.T) {
 		release: make(chan struct{}),
 	}
 
+	metrics := telemetry.NewNoopBusinessMetrics()
+	gauge := &recordingWorkersGauge{Int64Gauge: metrics.WorkersActive}
+	metrics.WorkersActive = gauge
+
 	w := NewWorker(
 		newTestLogger(),
 		q,
 		counting,
-		nil,
+		metrics,
 		10*time.Second,
 	)
 
@@ -204,6 +223,27 @@ func TestWorker_PoolProcessesN(t *testing.T) {
 
 	if got := counting.maxActive.Load(); got != workers {
 		t.Errorf("max active = %d, want %d", got, workers)
+	}
+
+	if len(gauge.values) != 2*n {
+		t.Fatalf("gauge updates = %d, want %d", len(gauge.values), 2*n)
+	}
+
+	var previous int64
+	for _, value := range gauge.values {
+		if value < 0 || value > workers {
+			t.Fatalf("active workers outside pool bounds: %d", value)
+		}
+		if delta := value - previous; delta != 1 && delta != -1 {
+			t.Fatalf("out-of-order gauge update: %d -> %d", previous, value)
+		}
+		previous = value
+	}
+	if previous != 0 {
+		t.Errorf("final active workers gauge = %d, want 0", previous)
+	}
+	if got := w.active.Load(); got != 0 {
+		t.Errorf("active workers = %d, want 0", got)
 	}
 }
 

@@ -16,12 +16,13 @@ import (
 )
 
 type Worker struct {
-	log     *slog.Logger
-	queue   *Queue
-	gateway PushGateway
-	metrics *telemetry.BusinessMetrics
-	timeout time.Duration
-	active  atomic.Int64
+	log      *slog.Logger
+	queue    *Queue
+	gateway  PushGateway
+	metrics  *telemetry.BusinessMetrics
+	timeout  time.Duration
+	active   atomic.Int64
+	activeMu sync.Mutex
 }
 
 func NewWorker(log *slog.Logger, q *Queue, gw PushGateway, m *telemetry.BusinessMetrics, timeout time.Duration) *Worker {
@@ -90,23 +91,8 @@ func (w *Worker) process(ctx context.Context, task Task) {
 		Start(ctx, "positions.process", options...)
 	defer span.End()
 
-	cur := w.active.Add(1)
-
-	if w.metrics != nil {
-		if g := w.metrics.WorkersGauge(); g != nil {
-			g.Record(ctx, cur)
-		}
-	}
-
-	defer func() {
-		cur := w.active.Add(-1)
-
-		if w.metrics != nil {
-			if g := w.metrics.WorkersGauge(); g != nil {
-				g.Record(ctx, cur)
-			}
-		}
-	}()
+	w.updateActive(ctx, 1)
+	defer w.updateActive(ctx, -1)
 
 	reqCtx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
@@ -146,6 +132,18 @@ func (w *Worker) process(ctx context.Context, task Task) {
 	}
 
 	span.SetStatus(codes.Ok, "")
+}
+
+func (w *Worker) updateActive(ctx context.Context, delta int64) {
+	w.activeMu.Lock()
+	defer w.activeMu.Unlock()
+
+	cur := w.active.Add(delta)
+	if w.metrics != nil {
+		if g := w.metrics.WorkersGauge(); g != nil {
+			g.Record(ctx, cur)
+		}
+	}
 }
 
 func Start(ctx context.Context, n int, w *Worker) func() {
