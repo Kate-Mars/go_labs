@@ -140,7 +140,7 @@ func (w *Worker) process(ctx context.Context, task Task) {
 	}
 
 	if w.metrics != nil {
-		w.metrics.IncPositionRequest(ctx, "ok")
+		w.metrics.IncPositionRequest(ctx, "success")
 	}
 
 	span.SetStatus(codes.Ok, "")
