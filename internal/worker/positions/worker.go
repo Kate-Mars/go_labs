@@ -48,6 +48,9 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 
 		if !w.queue.Begin(task) {
+			if w.metrics != nil {
+				w.metrics.IncPositionRequest(ctx, "cancelled")
+			}
 			continue
 		}
 
