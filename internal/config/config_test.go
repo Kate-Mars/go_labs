@@ -14,7 +14,7 @@ func setEnv(t *testing.T, key, value string) {
 }
 
 func TestLoad_Success(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "LOG_LEVEL", "debug")
@@ -37,7 +37,7 @@ func TestLoad_Success(t *testing.T) {
 }
 
 func TestLoad_MissingHTTPAddr(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	setEnv(t, "HTTP_ADDR", "")
 	setEnv(t, "DATABASE_URL", testDBURL)
 
@@ -48,7 +48,7 @@ func TestLoad_MissingHTTPAddr(t *testing.T) {
 }
 
 func TestLoad_MissingDatabaseURL(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", "")
 
@@ -59,7 +59,7 @@ func TestLoad_MissingDatabaseURL(t *testing.T) {
 }
 
 func TestLoad_InvalidShutdownTimeout(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "SHUTDOWN_TIMEOUT", "abc")
@@ -71,7 +71,7 @@ func TestLoad_InvalidShutdownTimeout(t *testing.T) {
 }
 
 func TestLoad_InvalidMaxConns(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "DATABASE_MAX_CONNS", "-1")
@@ -83,7 +83,7 @@ func TestLoad_InvalidMaxConns(t *testing.T) {
 }
 
 func TestLoad_MinGreaterThanMax(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "DATABASE_MAX_CONNS", "2")
@@ -98,7 +98,7 @@ func TestLoad_MinGreaterThanMax(t *testing.T) {
 func TestLoad_PositionScanBatchSize(t *testing.T) {
 	t.Setenv("HTTP_ADDR", ":8080")
 	t.Setenv("DATABASE_URL", testDBURL)
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	for _, tc := range []struct {
 		value string
 		want  int32
@@ -125,7 +125,7 @@ func TestLoad_PositionScanBatchSize(t *testing.T) {
 func TestLoad_GRPCAddr(t *testing.T) {
 	t.Setenv("HTTP_ADDR", ":8080")
 	t.Setenv("DATABASE_URL", testDBURL)
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
 	for _, tc := range []struct {
 		value string
 		want  string
@@ -140,5 +140,22 @@ func TestLoad_GRPCAddr(t *testing.T) {
 				t.Errorf("GRPCAddr = %q, want %q", cfg.GRPCAddr, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoad_PushGRPCAddr(t *testing.T) {
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("DATABASE_URL", testDBURL)
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushGRPCAddr != "localhost:9095" {
+		t.Fatalf("unexpected push address: %s", cfg.PushGRPCAddr)
+	}
+	t.Setenv("PUSH_GRPC_ADDR", "")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("expected missing PUSH_GRPC_ADDR error")
 	}
 }

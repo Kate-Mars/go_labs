@@ -36,7 +36,7 @@ type Config struct {
 	PositionQueueSize     int32
 	PositionScanBatchSize int32
 
-	PushHTTPURL        string
+	PushGRPCAddr       string
 	PushRequestTimeout time.Duration
 }
 
@@ -51,7 +51,7 @@ func Load() (*Config, error) {
 	if cfg.DatabaseURL, err = requireEnv("DATABASE_URL"); err != nil {
 		return nil, err
 	}
-	if cfg.PushHTTPURL, err = requireEnv("PUSH_HTTP_URL"); err != nil {
+	if cfg.PushGRPCAddr, err = requireEnv("PUSH_GRPC_ADDR"); err != nil {
 		return nil, err
 	}
 

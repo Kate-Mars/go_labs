@@ -43,7 +43,7 @@ type Container struct {
 	Router      *apphttp.Server
 	Metrics     *middleware.Metrics
 	Positions   *positionsworker.Manager
-	PushGateway *push.HTTPGateway
+	PushGateway *push.GRPCGateway
 }
 
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container, error) {
@@ -62,7 +62,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 	tripRepo := triprepo.New(pool)
 	idemRepo := idemrepo.New(pool)
 
-	pushGateway := push.NewHTTPGateway(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+	pushGateway, err := push.NewGRPCGateway(cfg.PushGRPCAddr, cfg.PushRequestTimeout, log)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
 
 	posManager := positionsworker.NewManager(
 		log,

@@ -18,6 +18,8 @@ tools:
 	go get -tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen
 	go get -tool github.com/pressly/goose/v3/cmd/goose
 	go get -tool go.uber.org/mock/mockgen
+	go get -tool google.golang.org/protobuf/cmd/protoc-gen-go
+	go get -tool google.golang.org/grpc/cmd/protoc-gen-go-grpc
 
 test:
 	go test -race -coverprofile=coverage.out -covermode=atomic ./...
@@ -43,6 +45,17 @@ generate:
 		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
 		-I contracts/proto \
 		contracts/proto/trip/v1/trip_service.proto
+	protoc \
+		--plugin=protoc-gen-go="$(CURDIR)/bin/protoc-gen-go" \
+		--plugin=protoc-gen-go-grpc="$(CURDIR)/bin/protoc-gen-go-grpc" \
+		--go_out=internal/generated \
+		--go_opt=paths=source_relative \
+		--go_opt="Mpush/v1/push.proto=github.com/Kate-Mars/go_labs/internal/generated/push/v1;pushv1" \
+		--go-grpc_out=internal/generated \
+		--go-grpc_opt=paths=source_relative \
+		--go-grpc_opt="Mpush/v1/push.proto=github.com/Kate-Mars/go_labs/internal/generated/push/v1;pushv1" \
+		-I contracts/proto \
+		contracts/proto/push/v1/push.proto
 	go generate ./...
 
 migrate:
