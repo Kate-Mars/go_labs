@@ -1,0 +1,128 @@
+=== internal/domain/trip ===
+Starting...
+Gathering coverage... done in 2.762863385s
+      KILLED CONDITIONALS_NEGATION at trip.go:40:14
+      KILLED CONDITIONALS_NEGATION at validation.go:11:13
+
+Mutation testing completed in 7 seconds 285 milliseconds
+Killed: 2, Lived: 0, Not covered: 0
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 100.00%
+=== internal/usecase/trip/create ===
+Starting...
+Gathering coverage... done in 1.060392385s
+      KILLED CONDITIONALS_NEGATION at usecase.go:55:30
+      KILLED CONDITIONALS_NEGATION at usecase.go:59:23
+      KILLED CONDITIONALS_NEGATION at usecase.go:70:44
+      KILLED CONDITIONALS_NEGATION at usecase.go:79:9
+      KILLED CONDITIONALS_NEGATION at usecase.go:100:10
+      KILLED CONDITIONALS_NEGATION at usecase.go:107:45
+      KILLED CONDITIONALS_NEGATION at usecase.go:114:12
+      KILLED CONDITIONALS_NEGATION at usecase.go:117:56
+      KILLED CONDITIONALS_NEGATION at usecase.go:127:10
+      KILLED CONDITIONALS_NEGATION at usecase.go:130:10
+      KILLED CONDITIONALS_NEGATION at usecase.go:130:31
+      KILLED CONDITIONALS_NEGATION at usecase.go:138:10
+      KILLED CONDITIONALS_NEGATION at usecase.go:144:9
+      KILLED CONDITIONALS_NEGATION at usecase.go:195:9
+ NOT COVERED ARITHMETIC_BASE at usecase.go:196:49
+      KILLED CONDITIONALS_NEGATION at validate.go:8:15
+      KILLED CONDITIONALS_NEGATION at validate.go:11:17
+      KILLED CONDITIONALS_NEGATION at validate.go:14:69
+      KILLED CONDITIONALS_NEGATION at validate.go:17:65
+      KILLED CONDITIONALS_BOUNDARY at validate.go:20:14
+      KILLED CONDITIONALS_NEGATION at validate.go:20:14
+      KILLED CONDITIONALS_BOUNDARY at validate.go:27:9
+      KILLED CONDITIONALS_NEGATION at validate.go:27:9
+      KILLED INVERT_NEGATIVES at validate.go:27:11
+      KILLED ARITHMETIC_BASE at validate.go:27:11
+      KILLED CONDITIONALS_BOUNDARY at validate.go:27:22
+      KILLED CONDITIONALS_NEGATION at validate.go:27:22
+      KILLED CONDITIONALS_BOUNDARY at validate.go:30:9
+      KILLED CONDITIONALS_NEGATION at validate.go:30:9
+      KILLED INVERT_NEGATIVES at validate.go:30:11
+      KILLED ARITHMETIC_BASE at validate.go:30:11
+      KILLED CONDITIONALS_BOUNDARY at validate.go:30:23
+      KILLED CONDITIONALS_NEGATION at validate.go:30:23
+
+Mutation testing completed in 31 seconds 476 milliseconds
+Killed: 32, Lived: 0, Not covered: 1
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 96.97%
+=== internal/usecase/trip/get ===
+Starting...
+Gathering coverage... done in 951.762009ms
+      KILLED CONDITIONALS_NEGATION at usecase.go:21:8
+
+Mutation testing completed in 5 seconds 146 milliseconds
+Killed: 1, Lived: 0, Not covered: 0
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 100.00%
+=== internal/usecase/trip/finish ===
+Starting...
+Gathering coverage... done in 1.052778162s
+      KILLED CONDITIONALS_NEGATION at usecase.go:24:8
+      KILLED CONDITIONALS_NEGATION at usecase.go:32:10
+      KILLED CONDITIONALS_NEGATION at usecase.go:37:33
+      KILLED CONDITIONALS_NEGATION at usecase.go:41:50
+      KILLED CONDITIONALS_NEGATION at usecase.go:53:9
+      KILLED CONDITIONALS_NEGATION at usecase.go:58:9
+
+Mutation testing completed in 7 seconds 652 milliseconds
+Killed: 6, Lived: 0, Not covered: 0
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 100.00%
+=== internal/http/trip/create ===
+Starting...
+Gathering coverage... done in 2.353993541s
+      KILLED CONDITIONALS_NEGATION at handler.go:33:9
+      KILLED CONDITIONALS_NEGATION at handler.go:41:34
+      KILLED CONDITIONALS_NEGATION at handler.go:46:41
+      KILLED CONDITIONALS_NEGATION at handler.go:59:37
+ NOT COVERED CONDITIONALS_NEGATION at handler.go:72:27
+ NOT COVERED CONDITIONALS_NEGATION at handler.go:77:9
+ NOT COVERED ARITHMETIC_BASE at handler.go:89:45
+      KILLED CONDITIONALS_NEGATION at handler.go:94:9
+      KILLED CONDITIONALS_NEGATION at handler.go:106:53
+      KILLED CONDITIONALS_NEGATION at handler.go:119:27
+      KILLED CONDITIONALS_NEGATION at handler.go:122:23
+
+Mutation testing completed in 16 seconds 675 milliseconds
+Killed: 8, Lived: 0, Not covered: 3
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 72.73%
+=== internal/http/trip/get ===
+Starting...
+Gathering coverage... done in 1.488817327s
+      KILLED CONDITIONALS_NEGATION at handler.go:33:9
+
+Mutation testing completed in 5 seconds 105 milliseconds
+Killed: 1, Lived: 0, Not covered: 0
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 100.00%
+=== internal/http/trip/finish ===
+Starting...
+Gathering coverage... done in 1.675020841s
+      KILLED CONDITIONALS_NEGATION at handler.go:33:9
+
+Mutation testing completed in 4 seconds 646 milliseconds
+Killed: 1, Lived: 0, Not covered: 0
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 100.00%
+=== internal/http/domainerror ===
+Starting...
+Gathering coverage... done in 1.85640831s
+      KILLED ARITHMETIC_BASE at domainerror.go:39:46
+
+Mutation testing completed in 8 seconds 455 milliseconds
+Killed: 1, Lived: 0, Not covered: 0
+Timed out: 0, Not viable: 0, Skipped: 0
+Test efficacy: 100.00%
+Mutator coverage: 100.00%

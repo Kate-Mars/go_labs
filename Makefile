@@ -44,7 +44,18 @@ migrate-reset:
 	go tool goose -dir migrations postgres "$(DATABASE_URL)" down-to 0
 
 mutate:
-	gremlins unleash --config .gremlins.yaml
+	@set -e; for package in \
+		internal/domain/trip \
+		internal/usecase/trip/create \
+		internal/usecase/trip/get \
+		internal/usecase/trip/finish \
+		internal/http/trip/create \
+		internal/http/trip/get \
+		internal/http/trip/finish \
+		internal/http/domainerror; do \
+		echo "=== $$package ==="; \
+		gremlins unleash --config .gremlins.yaml "./$$package"; \
+	done
 
 run:
 	go run ./cmd/trip-service
