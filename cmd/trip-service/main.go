@@ -59,6 +59,7 @@ func main() {
 
 	appCtx, appCancel := context.WithCancel(context.Background())
 	cnt.Positions.Start(appCtx)
+	cnt.Commands.Start(appCtx)
 
 	handler := router.NewRouter(log, cnt.Router, cnt.Metrics)
 
@@ -115,6 +116,12 @@ func shutdownAll(
 	)
 	defer cancel()
 
+	// Stop consuming before closing the producer and database.
+	if cnt != nil && cnt.Commands != nil {
+		if err := cnt.Commands.Stop(ctx); err != nil {
+			log.Error("commands consumer stop failed", "err", err)
+		}
+	}
 	shutdownTransports(ctx, log, srv, cnt)
 
 	if cnt != nil && cnt.Positions != nil {

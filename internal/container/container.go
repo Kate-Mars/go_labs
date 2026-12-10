@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/health"
 
 	"github.com/Kate-Mars/go_labs/internal/config"
+	"github.com/Kate-Mars/go_labs/internal/consumer/tripcommands"
 	"github.com/Kate-Mars/go_labs/internal/gateway/push"
 	grpcserver "github.com/Kate-Mars/go_labs/internal/grpc/server"
 	grpctrip "github.com/Kate-Mars/go_labs/internal/grpc/trip"
@@ -29,6 +30,7 @@ import (
 	"github.com/Kate-Mars/go_labs/internal/infra/postgres/transaction"
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
 	idemrepo "github.com/Kate-Mars/go_labs/internal/repository/idempotency"
+	"github.com/Kate-Mars/go_labs/internal/repository/processedcommands"
 	triprepo "github.com/Kate-Mars/go_labs/internal/repository/trip"
 	createuc "github.com/Kate-Mars/go_labs/internal/usecase/trip/create"
 	finishuc "github.com/Kate-Mars/go_labs/internal/usecase/trip/finish"
@@ -47,6 +49,7 @@ type Container struct {
 	Positions     *positionsworker.Manager
 	PushGateway   *push.GRPCGateway
 	KafkaProducer *kgo.Client
+	Commands      *tripcommands.Consumer
 }
 
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container, error) {
@@ -144,6 +147,22 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		return nil, err
 	}
 
+	commandUC := createuc.NewCommandUsecase(createUC, processedcommands.New())
+	commandHandler, err := tripcommands.NewHandler(commandUC, kafkaProducer, cfg.TripCommandsDLQTopic, log)
+	if err != nil {
+		kafkaProducer.Close()
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+	consumerClient, err := kafka.NewConsumer(cfg.BrokerBrokers, cfg.TripCommandsTopic, cfg.ConsumerGroup)
+	if err != nil {
+		kafkaProducer.Close()
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+
 	return &Container{
 		Pool:          pool,
 		GRPCServer:    grpcSrv,
@@ -153,5 +172,6 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		Positions:     posManager,
 		PushGateway:   pushGateway,
 		KafkaProducer: kafkaProducer,
+		Commands:      tripcommands.NewConsumer(consumerClient, commandHandler, log),
 	}, nil
 }

@@ -67,14 +67,7 @@ func (u *Usecase) doPlain(ctx context.Context, in Input) (Output, error) {
 	t := toModelTrip(in, now)
 
 	err := u.txManager.Do(ctx, func(ctx context.Context) error {
-		if err := u.tripRepo.Create(ctx, t); err != nil {
-			return err
-		}
-		return u.tripRepo.AppendStatusChange(ctx, model.StatusChange{
-			TripID:   t.ID,
-			ToStatus: model.StatusActive,
-			Reason:   "trip created",
-		})
+		return u.persistTrip(ctx, t)
 	})
 	if err != nil {
 		return Output{}, err
@@ -104,14 +97,7 @@ func (u *Usecase) doIdempotent(ctx context.Context, in Input, key uuid.UUID) (Ou
 		if inserted {
 			now := time.Now().UTC()
 			t := toModelTrip(in, now)
-			if err := u.tripRepo.Create(ctx, t); err != nil {
-				return err
-			}
-			if err := u.tripRepo.AppendStatusChange(ctx, model.StatusChange{
-				TripID:   t.ID,
-				ToStatus: model.StatusActive,
-				Reason:   "trip created",
-			}); err != nil {
+			if err := u.persistTrip(ctx, t); err != nil {
 				return err
 			}
 			if err := u.idemRepo.SetTripID(ctx, key, t.ID); err != nil {
@@ -198,4 +184,13 @@ func hashInput(in Input) []byte {
 
 	sum := sha256.Sum256(b)
 	return sum[:]
+}
+
+func (u *Usecase) persistTrip(ctx context.Context, t model.Trip) error {
+	if err := u.tripRepo.Create(ctx, t); err != nil {
+		return err
+	}
+	return u.tripRepo.AppendStatusChange(ctx, model.StatusChange{
+		TripID: t.ID, ToStatus: model.StatusActive, Reason: "trip created",
+	})
 }
