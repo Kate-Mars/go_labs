@@ -48,6 +48,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	appCtx, appCancel := context.WithCancel(context.Background())
+	cnt.Positions.Start(appCtx)
+
 	handler := router.NewRouter(log, cnt.Router, cnt.Metrics)
 
 	srv := &http.Server{
@@ -72,14 +75,14 @@ func main() {
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server failed", "err", err)
-			shutdownAll(log, cfg, nil, nil, traceShutdown, metricShutdown, cnt)
+			shutdownAll(log, cfg, srv, cnt, appCancel, traceShutdown, metricShutdown)
 			os.Exit(1)
 		}
 	case sig := <-stop:
 		log.Info("stop signal received", "signal", sig.String())
 	}
 
-	shutdownAll(log, cfg, srv, nil, traceShutdown, metricShutdown, cnt)
+	shutdownAll(log, cfg, srv, cnt, appCancel, traceShutdown, metricShutdown)
 	log.Info("server stopped")
 }
 
@@ -87,18 +90,37 @@ func shutdownAll(
 	log *slog.Logger,
 	cfg *config.Config,
 	srv *http.Server,
-	_ any, // зарезервировано под будущие компоненты (ЛР3+)
+	cnt *container.Container,
+	appCancel context.CancelFunc,
 	traceShutdown telemetry.ShutdownFunc,
 	metricShutdown telemetry.ShutdownFunc,
-	cnt *container.Container,
 ) {
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		cfg.ShutdownTimeout,
+	)
 	defer cancel()
 
 	if srv != nil {
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Error("http shutdown failed", "err", err)
+
+			if err := srv.Close(); err != nil {
+				log.Error("http close failed", "err", err)
+			}
 		}
+	}
+
+	if cnt != nil && cnt.Positions != nil {
+		if err := cnt.Positions.Stop(ctx); err != nil {
+			log.Error("positions manager stop failed", "err", err)
+		}
+	}
+
+	appCancel()
+
+	if cnt != nil && cnt.PushGateway != nil {
+		cnt.PushGateway.Close()
 	}
 
 	if traceShutdown != nil {
@@ -106,13 +128,27 @@ func shutdownAll(
 			log.Error("tracer shutdown failed", "err", err)
 		}
 	}
+
 	if metricShutdown != nil {
 		if err := metricShutdown(ctx); err != nil {
 			log.Error("meter shutdown failed", "err", err)
 		}
 	}
 
-	cnt.Pool.Close()
+	if cnt != nil && cnt.Pool != nil {
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			cnt.Pool.Close()
+		}()
+
+		select {
+		case <-done:
+		case <-ctx.Done():
+			log.Warn("database pool shutdown timeout")
+		}
+	}
 }
 
 func newLogger(level string) *slog.Logger {

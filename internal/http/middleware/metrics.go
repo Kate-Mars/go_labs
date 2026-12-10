@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/trace"
 )
 
 type Metrics struct {
@@ -57,14 +56,9 @@ func (m *Metrics) Middleware() func(http.Handler) http.Handler {
 
 			ww := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(ww, r)
-
 			route := r.Pattern
 			if route == "" {
 				route = "unknown"
-			}
-
-			if span := trace.SpanFromContext(ctx); span.IsRecording() {
-				span.SetName(r.Method + " " + route)
 			}
 
 			attrs := []attribute.KeyValue{

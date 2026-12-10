@@ -105,34 +105,37 @@ func (t *QueryTracer) TraceQueryEnd(
 	t.duration.Record(ctx, time.Since(info.start).Seconds(), metric.WithAttributes(attrs...))
 }
 
-// parseSQL — очень грубый парсер: первое слово = операция,
-// после FROM/INTO/UPDATE — таблица. Достаточно для наших запросов.
 func parseSQL(sql string) (op, table string) {
-	fields := strings.Fields(strings.ToUpper(strings.TrimSpace(sql)))
+	cleanSQL := strings.ReplaceAll(sql, `"`, "")
+	fields := strings.Fields(strings.ToUpper(strings.TrimSpace(cleanSQL)))
 	if len(fields) == 0 {
 		return unknownLabel, unknownLabel
 	}
 
 	op = fields[0]
+	if op == "BEGIN" || op == "COMMIT" || op == "ROLLBACK" {
+		return op, unknownLabel
+	}
+
 	switch op {
 	case "SELECT":
 		for i, f := range fields {
 			if f == "FROM" && i+1 < len(fields) {
-				return op, strings.Trim(fields[i+1], `"`)
+				return op, strings.ToLower(fields[i+1])
 			}
 		}
 	case "INSERT":
 		if len(fields) >= 3 && fields[1] == "INTO" {
-			return op, strings.Trim(fields[2], `"`)
+			return op, strings.ToLower(fields[2])
 		}
 	case "UPDATE":
 		if len(fields) >= 2 {
-			return op, strings.Trim(fields[1], `"`)
+			return op, strings.ToLower(fields[1])
 		}
 	case "DELETE":
 		for i, f := range fields {
 			if f == "FROM" && i+1 < len(fields) {
-				return op, strings.Trim(fields[i+1], `"`)
+				return op, strings.ToLower(fields[i+1])
 			}
 		}
 	}
