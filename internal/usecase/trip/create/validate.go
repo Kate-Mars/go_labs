@@ -4,12 +4,14 @@ import (
 	"github.com/Kate-Mars/go_labs/internal/domain/trip"
 )
 
+const msgRequired = "is required"
+
 func validate(in Input) error {
 	if in.UserID == zeroUUID {
-		return &trip.ValidationError{Field: "user_id", Message: "is required"}
+		return &trip.ValidationError{Field: "user_id", Message: msgRequired}
 	}
 	if in.DriverID == zeroUUID {
-		return &trip.ValidationError{Field: "driver_id", Message: "is required"}
+		return &trip.ValidationError{Field: "driver_id", Message: msgRequired}
 	}
 	if err := validateCoords(in.StartLatitude, in.StartLongitude); err != nil {
 		return &trip.ValidationError{Field: "start_point", Message: err.Error()}

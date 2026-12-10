@@ -1,10 +1,13 @@
 package config_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/Kate-Mars/go_labs/internal/config"
 )
+
+const testBroker = "localhost:19092"
 
 const testDBURL = "postgres://user:pass@localhost:5432/db" //nolint:gosec
 
@@ -14,7 +17,8 @@ func setEnv(t *testing.T, key, value string) {
 }
 
 func TestLoad_Success(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "LOG_LEVEL", "debug")
@@ -37,7 +41,8 @@ func TestLoad_Success(t *testing.T) {
 }
 
 func TestLoad_MissingHTTPAddr(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	setEnv(t, "HTTP_ADDR", "")
 	setEnv(t, "DATABASE_URL", testDBURL)
 
@@ -48,7 +53,8 @@ func TestLoad_MissingHTTPAddr(t *testing.T) {
 }
 
 func TestLoad_MissingDatabaseURL(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", "")
 
@@ -59,7 +65,8 @@ func TestLoad_MissingDatabaseURL(t *testing.T) {
 }
 
 func TestLoad_InvalidShutdownTimeout(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "SHUTDOWN_TIMEOUT", "abc")
@@ -71,7 +78,8 @@ func TestLoad_InvalidShutdownTimeout(t *testing.T) {
 }
 
 func TestLoad_InvalidMaxConns(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "DATABASE_MAX_CONNS", "-1")
@@ -83,7 +91,8 @@ func TestLoad_InvalidMaxConns(t *testing.T) {
 }
 
 func TestLoad_MinGreaterThanMax(t *testing.T) {
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	setEnv(t, "HTTP_ADDR", ":8080")
 	setEnv(t, "DATABASE_URL", testDBURL)
 	setEnv(t, "DATABASE_MAX_CONNS", "2")
@@ -98,7 +107,8 @@ func TestLoad_MinGreaterThanMax(t *testing.T) {
 func TestLoad_PositionScanBatchSize(t *testing.T) {
 	t.Setenv("HTTP_ADDR", ":8080")
 	t.Setenv("DATABASE_URL", testDBURL)
-	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
 	for _, tc := range []struct {
 		value string
 		want  int32
@@ -117,6 +127,89 @@ func TestLoad_PositionScanBatchSize(t *testing.T) {
 			}
 			if cfg.PositionScanBatchSize != tc.want {
 				t.Fatalf("batch size = %d, want %d", cfg.PositionScanBatchSize, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoad_GRPCAddr(t *testing.T) {
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("DATABASE_URL", testDBURL)
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
+	for _, tc := range []struct {
+		value string
+		want  string
+	}{{"", ":9091"}, {"127.0.0.1:19091", "127.0.0.1:19091"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Setenv("GRPC_ADDR", tc.value)
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.GRPCAddr != tc.want {
+				t.Errorf("GRPCAddr = %q, want %q", cfg.GRPCAddr, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoad_PushGRPCAddr(t *testing.T) {
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("DATABASE_URL", testDBURL)
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("BROKER_BROKERS", testBroker)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushGRPCAddr != "localhost:9095" {
+		t.Fatalf("unexpected push address: %s", cfg.PushGRPCAddr)
+	}
+	t.Setenv("PUSH_GRPC_ADDR", "")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("expected missing PUSH_GRPC_ADDR error")
+	}
+}
+
+func TestLoad_Broker(t *testing.T) {
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("DATABASE_URL", testDBURL)
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:9095")
+	t.Setenv("TRIP_EVENTS_TOPIC", "")
+	t.Setenv("TRIP_COMMANDS_TOPIC", "")
+	t.Setenv("TRIP_COMMANDS_DLQ_TOPIC", "")
+	t.Setenv("CONSUMER_GROUP", "")
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "single", value: testBroker, want: []string{testBroker}},
+		{name: "multiple", value: testBroker + ", localhost:29092 ", want: []string{testBroker, "localhost:29092"}},
+		{name: "missing"},
+		{name: "empty entry", value: testBroker + ","},
+		{name: "spaces", value: "   "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BROKER_BROKERS", tc.value)
+			cfg, err := config.Load()
+			if tc.want == nil {
+				if err == nil {
+					t.Fatal("expected invalid broker configuration")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(cfg.BrokerBrokers, tc.want) {
+				t.Fatalf("brokers = %v, want %v", cfg.BrokerBrokers, tc.want)
+			}
+			if cfg.TripEventsTopic != "trip.events.v1" || cfg.TripCommandsTopic != "trip.commands.v1" ||
+				cfg.TripCommandsDLQTopic != "trip.commands.v1.dlq" || cfg.ConsumerGroup != "trip-service" {
+				t.Fatalf("unexpected Kafka defaults: %v %v %v %v", cfg.TripEventsTopic, cfg.TripCommandsTopic, cfg.TripCommandsDLQTopic, cfg.ConsumerGroup)
 			}
 		})
 	}

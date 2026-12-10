@@ -11,14 +11,19 @@ import (
 )
 
 type Usecase struct {
-	tripRepo  tripRepository
-	txManager txManager
-	metrics   metrics
+	tripRepo   tripRepository
+	txManager  txManager
+	metrics    metrics
+	publisher  completedPublisher
+	onFinished func(uuid.UUID)
 }
 
-func New(tripRepo tripRepository, txManager txManager, m metrics) *Usecase {
-	return &Usecase{tripRepo: tripRepo, txManager: txManager, metrics: m}
+func New(tripRepo tripRepository, txManager txManager, m metrics, publisher completedPublisher) *Usecase {
+	return &Usecase{tripRepo: tripRepo, txManager: txManager, metrics: m, publisher: publisher}
 }
+
+// SetCompletionObserver is called once at startup, before any requests.
+func (u *Usecase) SetCompletionObserver(fn func(uuid.UUID)) { u.onFinished = fn }
 
 func (u *Usecase) Do(ctx context.Context, id uuid.UUID) (model.Trip, error) {
 	if id == (uuid.UUID{}) {
@@ -54,12 +59,18 @@ func (u *Usecase) Do(ctx context.Context, id uuid.UUID) (model.Trip, error) {
 		return model.Trip{}, err
 	}
 
+	if u.onFinished != nil {
+		u.onFinished(id)
+	}
+
 	t, err := u.tripRepo.GetByID(ctx, id)
 	if err != nil {
 		return model.Trip{}, err
 	}
 
 	u.metrics.IncCompleted(ctx)
+	// Publication is best effort: the adapter records failures, and the trip is already committed.
+	_ = u.publisher.PublishCompleted(ctx, t)
 	return t, nil
 }
 

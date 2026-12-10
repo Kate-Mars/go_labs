@@ -22,6 +22,18 @@ func passthroughDo(ctrl *gomock.Controller) *MocktxManager {
 	return m
 }
 
+type publisherStub struct {
+	calls int
+	trip  model.Trip
+	err   error
+}
+
+func (p *publisherStub) PublishCompleted(_ context.Context, trip model.Trip) error {
+	p.calls++
+	p.trip = trip
+	return p.err
+}
+
 func TestFinish_Success(t *testing.T) {
 	t.Parallel()
 
@@ -49,7 +61,8 @@ func TestFinish_Success(t *testing.T) {
 	tripRepo.EXPECT().GetByID(gomock.Any(), id).Return(completed, nil)
 	metrics.EXPECT().IncCompleted(gomock.Any()).Times(1)
 
-	uc := finish.New(tripRepo, txManager, metrics)
+	publisher := &publisherStub{}
+	uc := finish.New(tripRepo, txManager, metrics, publisher)
 
 	got, err := uc.Do(context.Background(), id)
 	if err != nil {
@@ -60,6 +73,9 @@ func TestFinish_Success(t *testing.T) {
 	}
 	if got.ID != id {
 		t.Errorf("ID = %v, want %v", got.ID, id)
+	}
+	if publisher.calls != 1 || publisher.trip.ID != id {
+		t.Fatalf("publisher calls = %d, trip = %v", publisher.calls, publisher.trip.ID)
 	}
 }
 
@@ -75,9 +91,13 @@ func TestFinish_NotFound(t *testing.T) {
 
 	tripRepo.EXPECT().GetByID(gomock.Any(), id).Return(model.Trip{}, trip.ErrNotFound)
 
-	uc := finish.New(tripRepo, txManager, metrics)
+	publisher := &publisherStub{}
+	uc := finish.New(tripRepo, txManager, metrics, publisher)
 
 	_, err := uc.Do(context.Background(), id)
+	if publisher.calls != 0 {
+		t.Fatal("published failed finish")
+	}
 	if !errors.Is(err, trip.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
@@ -98,9 +118,13 @@ func TestFinish_AlreadyDone(t *testing.T) {
 		Status: model.StatusCompleted,
 	}, nil)
 
-	uc := finish.New(tripRepo, txManager, metrics)
+	publisher := &publisherStub{}
+	uc := finish.New(tripRepo, txManager, metrics, publisher)
 
 	_, err := uc.Do(context.Background(), id)
+	if publisher.calls != 0 {
+		t.Fatal("published repeated finish")
+	}
 	if !errors.Is(err, trip.ErrAlreadyDone) {
 		t.Errorf("err = %v, want ErrAlreadyDone", err)
 	}
@@ -114,12 +138,36 @@ func TestFinish_EmptyID(t *testing.T) {
 	txManager := NewMocktxManager(ctrl)
 	metrics := NewMockmetrics(ctrl)
 
-	uc := finish.New(tripRepo, txManager, metrics)
+	publisher := &publisherStub{}
+	uc := finish.New(tripRepo, txManager, metrics, publisher)
 
 	_, err := uc.Do(context.Background(), uuid.UUID{})
 
+	if publisher.calls != 0 {
+		t.Fatal("published invalid finish")
+	}
 	var ve *trip.ValidationError
 	if !errors.As(err, &ve) {
 		t.Errorf("err = %v, want ValidationError", err)
+	}
+}
+
+func TestFinish_PublishFailureDoesNotFailTrip(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	repo := NewMocktripRepository(ctrl)
+	tx := passthroughDo(ctrl)
+	metrics := NewMockmetrics(ctrl)
+	id := uuid.New()
+	completed := model.Trip{ID: id, Status: model.StatusCompleted}
+	repo.EXPECT().GetByID(gomock.Any(), id).Return(model.Trip{ID: id, Status: model.StatusActive}, nil)
+	repo.EXPECT().Finish(gomock.Any(), id, gomock.Any()).Return(nil)
+	repo.EXPECT().AppendStatusChange(gomock.Any(), gomock.Any()).Return(nil)
+	repo.EXPECT().GetByID(gomock.Any(), id).Return(completed, nil)
+	metrics.EXPECT().IncCompleted(gomock.Any())
+	publisher := &publisherStub{err: errors.New("broker unavailable")}
+	got, err := finish.New(repo, tx, metrics, publisher).Do(context.Background(), id)
+	if err != nil || got.ID != id || got.Status != model.StatusCompleted || publisher.calls != 1 {
+		t.Fatalf("got = %+v, err = %v, publications = %d", got, err, publisher.calls)
 	}
 }

@@ -23,3 +23,8 @@ type tripRepository interface {
 type txManager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
 }
+
+// completedPublisher publishes after the database transaction has committed.
+type completedPublisher interface {
+	PublishCompleted(ctx context.Context, t model.Trip) error
+}
