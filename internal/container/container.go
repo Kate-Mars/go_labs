@@ -5,9 +5,18 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
 
 	"github.com/Kate-Mars/go_labs/internal/config"
 	"github.com/Kate-Mars/go_labs/internal/gateway/push"
+	grpcserver "github.com/Kate-Mars/go_labs/internal/grpc/server"
+	grpctrip "github.com/Kate-Mars/go_labs/internal/grpc/trip"
+	grpcadd "github.com/Kate-Mars/go_labs/internal/grpc/trip/addposition"
+	grpccreate "github.com/Kate-Mars/go_labs/internal/grpc/trip/create"
+	grpcfinish "github.com/Kate-Mars/go_labs/internal/grpc/trip/finish"
+	grpcget "github.com/Kate-Mars/go_labs/internal/grpc/trip/get"
+	grpclist "github.com/Kate-Mars/go_labs/internal/grpc/trip/listpositions"
 	apphttp "github.com/Kate-Mars/go_labs/internal/http"
 	"github.com/Kate-Mars/go_labs/internal/http/middleware"
 	createh "github.com/Kate-Mars/go_labs/internal/http/trip/create"
@@ -29,6 +38,8 @@ import (
 
 type Container struct {
 	Pool        *pgxpool.Pool
+	GRPCServer  *grpc.Server
+	GRPCHealth  *health.Server
 	Router      *apphttp.Server
 	Metrics     *middleware.Metrics
 	Positions   *positionsworker.Manager
@@ -95,8 +106,24 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		return nil, err
 	}
 
+	grpcService := grpctrip.NewService(
+		grpccreate.NewHandler(createUC),
+		grpcget.NewHandler(getUC),
+		grpcfinish.NewHandler(finishUC),
+		grpcadd.NewHandler(savePosUC, posManager),
+		grpclist.NewHandler(listPosUC),
+	)
+	grpcSrv, grpcHealth, err := grpcserver.New(log, grpcService)
+	if err != nil {
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+
 	return &Container{
 		Pool:        pool,
+		GRPCServer:  grpcSrv,
+		GRPCHealth:  grpcHealth,
 		Router:      server,
 		Metrics:     metrics,
 		Positions:   posManager,

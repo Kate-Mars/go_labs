@@ -10,6 +10,7 @@ import (
 
 type Config struct {
 	HTTPAddr        string
+	GRPCAddr        string
 	LogLevel        string
 	ShutdownTimeout time.Duration
 
@@ -55,6 +56,7 @@ func Load() (*Config, error) {
 	}
 
 	// --- с дефолтами ---
+	cfg.GRPCAddr = getEnv("GRPC_ADDR", ":9091")
 	cfg.LogLevel = getEnv("LOG_LEVEL", "info")
 
 	if cfg.ShutdownTimeout, err = getEnvDuration("SHUTDOWN_TIMEOUT", 10*time.Second); err != nil {

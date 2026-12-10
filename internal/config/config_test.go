@@ -121,3 +121,24 @@ func TestLoad_PositionScanBatchSize(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_GRPCAddr(t *testing.T) {
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("DATABASE_URL", testDBURL)
+	t.Setenv("PUSH_HTTP_URL", "http://localhost:23809")
+	for _, tc := range []struct {
+		value string
+		want  string
+	}{{"", ":9091"}, {"127.0.0.1:19091", "127.0.0.1:19091"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Setenv("GRPC_ADDR", tc.value)
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.GRPCAddr != tc.want {
+				t.Errorf("GRPCAddr = %q, want %q", cfg.GRPCAddr, tc.want)
+			}
+		})
+	}
+}

@@ -24,6 +24,6 @@ FROM gcr.io/distroless/static-debian12:nonroot
 # nonroot-тег: пользователь uid=65532, у него нет прав root.
 COPY --from=build /out/trip-service /trip-service
 
-EXPOSE 8080
+EXPOSE 8080 9091
 
 ENTRYPOINT ["/trip-service"]
