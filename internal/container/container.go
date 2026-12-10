@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 
@@ -23,6 +24,7 @@ import (
 	finishh "github.com/Kate-Mars/go_labs/internal/http/trip/finish"
 	geth "github.com/Kate-Mars/go_labs/internal/http/trip/get"
 	positionsh "github.com/Kate-Mars/go_labs/internal/http/trip/positions"
+	"github.com/Kate-Mars/go_labs/internal/infra/kafka"
 	"github.com/Kate-Mars/go_labs/internal/infra/postgres"
 	"github.com/Kate-Mars/go_labs/internal/infra/postgres/transaction"
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
@@ -37,13 +39,14 @@ import (
 )
 
 type Container struct {
-	Pool        *pgxpool.Pool
-	GRPCServer  *grpc.Server
-	GRPCHealth  *health.Server
-	Router      *apphttp.Server
-	Metrics     *middleware.Metrics
-	Positions   *positionsworker.Manager
-	PushGateway *push.GRPCGateway
+	Pool          *pgxpool.Pool
+	GRPCServer    *grpc.Server
+	GRPCHealth    *health.Server
+	Router        *apphttp.Server
+	Metrics       *middleware.Metrics
+	Positions     *positionsworker.Manager
+	PushGateway   *push.GRPCGateway
+	KafkaProducer *kgo.Client
 }
 
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container, error) {
@@ -124,13 +127,21 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		return nil, err
 	}
 
+	kafkaProducer, err := kafka.NewProducer(cfg.BrokerBrokers)
+	if err != nil {
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+
 	return &Container{
-		Pool:        pool,
-		GRPCServer:  grpcSrv,
-		GRPCHealth:  grpcHealth,
-		Router:      server,
-		Metrics:     metrics,
-		Positions:   posManager,
-		PushGateway: pushGateway,
+		Pool:          pool,
+		GRPCServer:    grpcSrv,
+		GRPCHealth:    grpcHealth,
+		Router:        server,
+		Metrics:       metrics,
+		Positions:     posManager,
+		PushGateway:   pushGateway,
+		KafkaProducer: kafkaProducer,
 	}, nil
 }

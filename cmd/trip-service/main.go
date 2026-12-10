@@ -129,6 +129,10 @@ func shutdownAll(
 		cnt.PushGateway.Close()
 	}
 
+	if cnt != nil && cnt.KafkaProducer != nil {
+		cnt.KafkaProducer.Close()
+	}
+
 	if traceShutdown != nil {
 		if err := traceShutdown(ctx); err != nil {
 			log.Error("tracer shutdown failed", "err", err)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -38,6 +39,12 @@ type Config struct {
 
 	PushGRPCAddr       string
 	PushRequestTimeout time.Duration
+
+	BrokerBrokers        []string
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
 }
 
 func Load() (*Config, error) {
@@ -54,6 +61,24 @@ func Load() (*Config, error) {
 	if cfg.PushGRPCAddr, err = requireEnv("PUSH_GRPC_ADDR"); err != nil {
 		return nil, err
 	}
+
+	brokers, err := requireEnv("BROKER_BROKERS")
+	if err != nil {
+		return nil, err
+	}
+	brokerList := strings.Split(brokers, ",")
+	cfg.BrokerBrokers = make([]string, 0, len(brokerList))
+	for _, broker := range brokerList {
+		broker = strings.TrimSpace(broker)
+		if broker == "" {
+			return nil, fmt.Errorf("BROKER_BROKERS contains an empty address")
+		}
+		cfg.BrokerBrokers = append(cfg.BrokerBrokers, broker)
+	}
+	cfg.TripEventsTopic = getEnv("TRIP_EVENTS_TOPIC", "trip.events.v1")
+	cfg.TripCommandsTopic = getEnv("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
+	cfg.TripCommandsDLQTopic = getEnv("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")
+	cfg.ConsumerGroup = getEnv("CONSUMER_GROUP", "trip-service")
 
 	// --- с дефолтами ---
 	cfg.GRPCAddr = getEnv("GRPC_ADDR", ":9091")
@@ -107,22 +132,30 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
+	return cfg, nil
+}
+
+func (cfg *Config) validate() error {
 	// --- валидация ---
 	if cfg.ShutdownTimeout <= 0 {
-		return nil, fmt.Errorf("SHUTDOWN_TIMEOUT must be > 0, got %s", cfg.ShutdownTimeout)
+		return fmt.Errorf("SHUTDOWN_TIMEOUT must be > 0, got %s", cfg.ShutdownTimeout)
 	}
 	if cfg.DatabaseMaxConns <= 0 {
-		return nil, fmt.Errorf("DATABASE_MAX_CONNS must be > 0, got %d", cfg.DatabaseMaxConns)
+		return fmt.Errorf("DATABASE_MAX_CONNS must be > 0, got %d", cfg.DatabaseMaxConns)
 	}
 	if cfg.DatabaseMinConns < 0 || cfg.DatabaseMinConns > cfg.DatabaseMaxConns {
-		return nil, fmt.Errorf("DATABASE_MIN_CONNS must be in [0, %d], got %d",
+		return fmt.Errorf("DATABASE_MIN_CONNS must be in [0, %d], got %d",
 			cfg.DatabaseMaxConns, cfg.DatabaseMinConns)
 	}
 
 	switch cfg.OTELExporterProtocol {
 	case "http/protobuf", "grpc":
 	default:
-		return nil, fmt.Errorf("OTEL_EXPORTER_OTLP_PROTOCOL must be http/protobuf or grpc, got %q",
+		return fmt.Errorf("OTEL_EXPORTER_OTLP_PROTOCOL must be http/protobuf or grpc, got %q",
 			cfg.OTELExporterProtocol)
 	}
 
@@ -130,29 +163,29 @@ func Load() (*Config, error) {
 	case "always_on", "always_off", "traceidratio",
 		"parentbased_always_on", "parentbased_always_off", "parentbased_traceidratio":
 	default:
-		return nil, fmt.Errorf("OTEL_TRACES_SAMPLER has unsupported value %q", cfg.OTELTracesSampler)
+		return fmt.Errorf("OTEL_TRACES_SAMPLER has unsupported value %q", cfg.OTELTracesSampler)
 	}
 
 	if cfg.PositionCheckInterval <= 0 {
-		return nil, fmt.Errorf("POSITION_CHECK_INTERVAL must be > 0, got %s", cfg.PositionCheckInterval)
+		return fmt.Errorf("POSITION_CHECK_INTERVAL must be > 0, got %s", cfg.PositionCheckInterval)
 	}
 	if cfg.PositionStaleAfter <= 0 {
-		return nil, fmt.Errorf("POSITION_STALE_AFTER must be > 0, got %s", cfg.PositionStaleAfter)
+		return fmt.Errorf("POSITION_STALE_AFTER must be > 0, got %s", cfg.PositionStaleAfter)
 	}
 	if cfg.PositionWorkers <= 0 {
-		return nil, fmt.Errorf("POSITION_WORKERS must be > 0, got %d", cfg.PositionWorkers)
+		return fmt.Errorf("POSITION_WORKERS must be > 0, got %d", cfg.PositionWorkers)
 	}
 	if cfg.PositionQueueSize <= 0 {
-		return nil, fmt.Errorf("POSITION_QUEUE_SIZE must be > 0, got %d", cfg.PositionQueueSize)
+		return fmt.Errorf("POSITION_QUEUE_SIZE must be > 0, got %d", cfg.PositionQueueSize)
 	}
 	if cfg.PositionScanBatchSize <= 0 {
-		return nil, fmt.Errorf("POSITION_SCAN_BATCH_SIZE must be > 0, got %d", cfg.PositionScanBatchSize)
+		return fmt.Errorf("POSITION_SCAN_BATCH_SIZE must be > 0, got %d", cfg.PositionScanBatchSize)
 	}
 	if cfg.PushRequestTimeout <= 0 {
-		return nil, fmt.Errorf("PUSH_REQUEST_TIMEOUT must be > 0, got %s", cfg.PushRequestTimeout)
+		return fmt.Errorf("PUSH_REQUEST_TIMEOUT must be > 0, got %s", cfg.PushRequestTimeout)
 	}
 
-	return cfg, nil
+	return nil
 }
 
 // detectVersion достаёт версию сборки из build info (git tag или module version).
