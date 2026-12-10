@@ -98,7 +98,7 @@ func TestMetricsAndLoggingObserveRecoveredPanic(t *testing.T) {
 				require.True(t, ok)
 				require.Len(t, sum.DataPoints, 1)
 				require.Zero(t, sum.DataPoints[0].Value)
-			case "grpc.server.request.duration":
+			case "rpc.server.duration":
 				histogram, ok := m.Data.(metricdata.Histogram[float64])
 				require.True(t, ok)
 				require.Len(t, histogram.DataPoints, 1)

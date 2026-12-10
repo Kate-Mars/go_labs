@@ -22,7 +22,7 @@ func NewMetrics(meter metric.Meter) (*Metrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create grpc requests counter: %w", err)
 	}
-	duration, err := meter.Float64Histogram("grpc.server.request.duration", metric.WithDescription("gRPC request duration in seconds"), metric.WithUnit("s"))
+	duration, err := meter.Float64Histogram("rpc.server.duration", metric.WithDescription("gRPC request duration in seconds"), metric.WithUnit("s"))
 	if err != nil {
 		return nil, fmt.Errorf("create grpc duration histogram: %w", err)
 	}

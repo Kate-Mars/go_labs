@@ -22,6 +22,7 @@ type Usecase struct {
 	txManager txManager
 	metrics   metrics
 	now       Now
+	onSaved   func(model.Position)
 }
 
 func New(tripRepo tripRepository, txManager txManager, m metrics, now Now) *Usecase {
@@ -30,6 +31,9 @@ func New(tripRepo tripRepository, txManager txManager, m metrics, now Now) *Usec
 	}
 	return &Usecase{tripRepo: tripRepo, txManager: txManager, metrics: m, now: now}
 }
+
+// SetPositionObserver is called once at startup, before any requests.
+func (u *Usecase) SetPositionObserver(fn func(model.Position)) { u.onSaved = fn }
 
 func (u *Usecase) Do(ctx context.Context, in Input) (model.Position, error) {
 	if err := validate(in, u.now()); err != nil {
@@ -57,6 +61,9 @@ func (u *Usecase) Do(ctx context.Context, in Input) (model.Position, error) {
 		return model.Position{}, err
 	}
 
+	if u.onSaved != nil {
+		u.onSaved(saved)
+	}
 	u.metrics.IncPositionSaved(ctx)
 	return saved, nil
 }

@@ -29,7 +29,9 @@ func testGateway(t *testing.T, client pushv1.PushServiceClient, timeout time.Dur
 	t.Helper()
 	counter, err := noop.NewMeterProvider().Meter("test").Int64Counter("test.requests")
 	require.NoError(t, err)
-	return &GRPCGateway{client: client, timeout: timeout, log: slog.New(slog.NewTextHandler(io.Discard, nil)), requests: counter}
+	duration, err := noop.NewMeterProvider().Meter("test").Float64Histogram("test.duration")
+	require.NoError(t, err)
+	return &GRPCGateway{duration: duration, client: client, timeout: timeout, log: slog.New(slog.NewTextHandler(io.Discard, nil)), requests: counter}
 }
 
 func TestRequestPosition(t *testing.T) {

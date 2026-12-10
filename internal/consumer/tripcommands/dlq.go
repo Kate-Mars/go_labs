@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 func (h *Handler) sendDLQ(ctx context.Context, r *kgo.Record, reason string, cause error) error {
@@ -14,7 +16,10 @@ func (h *Handler) sendDLQ(ctx context.Context, r *kgo.Record, reason string, cau
 	defer cancel()
 	record := dlqRecord(h.dlqTopic, r, reason, cause)
 	h.log.ErrorContext(ctx, "command processing failed; sending to DLQ", "topic", r.Topic, "partition", r.Partition, "offset", r.Offset, "reason", reason, "err", cause)
-	if err := h.producer.ProduceSync(ctx, record).FirstErr(); err != nil {
+	started := time.Now()
+	err := h.producer.ProduceSync(ctx, record).FirstErr()
+	h.publishDuration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(attribute.String("messaging.destination.name", h.dlqTopic)))
+	if err != nil {
 		return fmt.Errorf("publish DLQ: %w", err)
 	}
 	return nil

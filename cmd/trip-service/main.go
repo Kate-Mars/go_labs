@@ -122,6 +122,9 @@ func shutdownAll(
 			log.Error("commands consumer stop failed", "err", err)
 		}
 	}
+	if cnt != nil && cnt.PositionStreams != nil {
+		cnt.PositionStreams.Close()
+	}
 	shutdownTransports(ctx, log, srv, cnt)
 
 	if cnt != nil && cnt.Positions != nil {
@@ -134,6 +137,12 @@ func shutdownAll(
 
 	if cnt != nil && cnt.PushGateway != nil {
 		cnt.PushGateway.Close()
+	}
+
+	if cnt != nil && cnt.KafkaLag != nil {
+		if err := cnt.KafkaLag.Unregister(); err != nil {
+			log.Error("unregister Kafka lag metric failed", "err", err)
+		}
 	}
 
 	if cnt != nil && cnt.KafkaProducer != nil {

@@ -45,6 +45,7 @@ type CompletedPublisher struct {
 	topic     string
 	log       *slog.Logger
 	published metric.Int64Counter
+	duration  metric.Float64Histogram
 }
 
 func NewCompletedPublisher(client recordProducer, topic string, log *slog.Logger) (*CompletedPublisher, error) {
@@ -52,7 +53,11 @@ func NewCompletedPublisher(client recordProducer, topic string, log *slog.Logger
 	if err != nil {
 		return nil, fmt.Errorf("create published events metric: %w", err)
 	}
-	return &CompletedPublisher{client: client, topic: topic, log: log, published: counter}, nil
+	duration, err := otel.Meter("trip-service/kafka").Float64Histogram("messaging.publish.duration", metric.WithUnit("s"))
+	if err != nil {
+		return nil, fmt.Errorf("create publish duration metric: %w", err)
+	}
+	return &CompletedPublisher{duration: duration, client: client, topic: topic, log: log, published: counter}, nil
 }
 
 func (p *CompletedPublisher) PublishCompleted(ctx context.Context, t model.Trip) error {
@@ -69,16 +74,18 @@ func (p *CompletedPublisher) PublishCompleted(ctx context.Context, t model.Trip)
 		for key, value := range carrier {
 			record.Headers = append(record.Headers, kgo.RecordHeader{Key: key, Value: []byte(value)})
 		}
+		started := time.Now()
 		err = p.client.ProduceSync(ctx, record).FirstErr()
+		p.duration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(attribute.String("messaging.destination.name", p.topic)))
 	}
-	result := "success"
+	result := "ok"
 	if err != nil {
 		result = "error"
 		span.RecordError(err)
 		span.SetStatus(otelcodes.Error, err.Error())
 		p.log.ErrorContext(ctx, "publish trip completed event failed", "trip_id", t.ID, "topic", p.topic, "err", err)
 	}
-	p.published.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	p.published.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result), attribute.String("event_type", completedEventType)))
 	return err
 }
 

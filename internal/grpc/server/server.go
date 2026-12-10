@@ -18,7 +18,7 @@ func New(log *slog.Logger, service tripv1.TripServiceServer) (*grpc.Server, *hea
 		return nil, nil, err
 	}
 
-	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(chain...))
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(chain...), grpc.ChainStreamInterceptor(interceptor.StreamChain(chain)...))
 	tripv1.RegisterTripServiceServer(srv, service)
 
 	healthServer := health.NewServer()

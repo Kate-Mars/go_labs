@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	resultSuccess     = "success"
+	resultSuccess     = "ok"
 	resultDuplicate   = "duplicate"
-	resultError       = "error"
+	resultDLQ         = "dlq"
 	processingTimeout = 5 * time.Second
 )
 
@@ -61,11 +61,12 @@ func decode(body []byte) (command, create.Input, error) {
 func validPoint(p *point) bool { return p != nil && p.Latitude != nil && p.Longitude != nil }
 
 type Handler struct {
-	creator  creator
-	producer producer
-	dlqTopic string
-	log      *slog.Logger
-	consumed metric.Int64Counter
+	creator         creator
+	producer        producer
+	dlqTopic        string
+	log             *slog.Logger
+	consumed        metric.Int64Counter
+	publishDuration metric.Float64Histogram
 }
 
 func NewHandler(c creator, p producer, dlqTopic string, log *slog.Logger) (*Handler, error) {
@@ -73,7 +74,11 @@ func NewHandler(c creator, p producer, dlqTopic string, log *slog.Logger) (*Hand
 	if err != nil {
 		return nil, fmt.Errorf("create consumed metric: %w", err)
 	}
-	return &Handler{creator: c, producer: p, dlqTopic: dlqTopic, log: log, consumed: counter}, nil
+	duration, err := otel.Meter("trip-service/kafka").Float64Histogram("messaging.publish.duration", metric.WithUnit("s"))
+	if err != nil {
+		return nil, fmt.Errorf("create publish duration metric: %w", err)
+	}
+	return &Handler{publishDuration: duration, creator: c, producer: p, dlqTopic: dlqTopic, log: log, consumed: counter}, nil
 }
 
 // Handle returns nil only when the trip, duplicate or DLQ delivery is confirmed.
@@ -88,21 +93,23 @@ func (h *Handler) Handle(ctx context.Context, r *kgo.Record) error {
 	workCtx, cancel := context.WithTimeout(ctx, processingTimeout)
 	result, reason, err := h.process(workCtx, r)
 	cancel()
-	h.consumed.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
-	if err == nil {
-		return nil
+	if err != nil {
+		span.RecordError(err)
+		if dlqErr := h.sendDLQ(ctx, r, reason, err); dlqErr != nil {
+			return dlqErr
+		}
 	}
-	span.RecordError(err)
-	return h.sendDLQ(ctx, r, reason, err)
+	h.consumed.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	return nil
 }
 
 func (h *Handler) process(ctx context.Context, r *kgo.Record) (string, string, error) {
 	c, in, err := decode(r.Value)
 	if err != nil {
-		return resultError, "invalid_command", err
+		return resultDLQ, "invalid_command", err
 	}
 	if string(r.Key) != c.DriverID.String() {
-		return resultError, "invalid_key", fmt.Errorf("command key must equal driver_id")
+		return resultDLQ, "invalid_key", fmt.Errorf("command key must equal driver_id")
 	}
 	created, err := h.creator.Do(ctx, c.CommandID, in)
 	if err != nil {
@@ -114,7 +121,7 @@ func (h *Handler) process(ctx context.Context, r *kgo.Record) (string, string, e
 		case errors.Is(err, trip.ErrDriverBusy):
 			reason = "driver_busy"
 		}
-		return resultError, reason, err
+		return resultDLQ, reason, err
 	}
 	if !created {
 		return resultDuplicate, "", nil

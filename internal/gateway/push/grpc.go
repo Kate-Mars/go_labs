@@ -27,6 +27,7 @@ type GRPCGateway struct {
 	timeout  time.Duration
 	log      *slog.Logger
 	requests metric.Int64Counter
+	duration metric.Float64Histogram
 }
 
 func NewGRPCGateway(addr string, timeout time.Duration, log *slog.Logger) (*GRPCGateway, error) {
@@ -34,12 +35,16 @@ func NewGRPCGateway(addr string, timeout time.Duration, log *slog.Logger) (*GRPC
 	if err != nil {
 		return nil, fmt.Errorf("create push requests metric: %w", err)
 	}
+	duration, err := otel.Meter("trip-service/push").Float64Histogram("rpc.client.duration", metric.WithUnit("s"))
+	if err != nil {
+		return nil, fmt.Errorf("create push duration metric: %w", err)
+	}
 	// Учебная заглушка работает без TLS.
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, fmt.Errorf("create push gRPC client: %w", err)
 	}
-	return &GRPCGateway{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout, log: log, requests: requests}, nil
+	return &GRPCGateway{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout, log: log, requests: requests, duration: duration}, nil
 }
 
 func (g *GRPCGateway) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID) error {
@@ -54,6 +59,7 @@ func (g *GRPCGateway) RequestPosition(ctx context.Context, driverID, tripID uuid
 	for key, value := range carrier {
 		ctx = metadata.AppendToOutgoingContext(ctx, key, value)
 	}
+	started := time.Now()
 	_, err := g.client.SendPush(ctx, &pushv1.SendPushRequest{
 		RequestId:   uuid.NewString(),
 		RecipientId: driverID.String(),
@@ -61,6 +67,7 @@ func (g *GRPCGateway) RequestPosition(ctx context.Context, driverID, tripID uuid
 		Data:        map[string]string{"trip_id": tripID.String()},
 	})
 	code := status.Code(err)
+	g.duration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(attribute.String("rpc.method", "SendPush"), attribute.Int("rpc.grpc.status_code", int(code))))
 	result := "success"
 	if err != nil {
 		result = "error"

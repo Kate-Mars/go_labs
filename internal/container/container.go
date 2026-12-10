@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 
@@ -19,6 +20,7 @@ import (
 	grpcfinish "github.com/Kate-Mars/go_labs/internal/grpc/trip/finish"
 	grpcget "github.com/Kate-Mars/go_labs/internal/grpc/trip/get"
 	grpclist "github.com/Kate-Mars/go_labs/internal/grpc/trip/listpositions"
+	"github.com/Kate-Mars/go_labs/internal/grpc/trip/watchpositions"
 	apphttp "github.com/Kate-Mars/go_labs/internal/http"
 	"github.com/Kate-Mars/go_labs/internal/http/middleware"
 	createh "github.com/Kate-Mars/go_labs/internal/http/trip/create"
@@ -26,6 +28,7 @@ import (
 	geth "github.com/Kate-Mars/go_labs/internal/http/trip/get"
 	positionsh "github.com/Kate-Mars/go_labs/internal/http/trip/positions"
 	"github.com/Kate-Mars/go_labs/internal/infra/kafka"
+	"github.com/Kate-Mars/go_labs/internal/infra/positionstream"
 	"github.com/Kate-Mars/go_labs/internal/infra/postgres"
 	"github.com/Kate-Mars/go_labs/internal/infra/postgres/transaction"
 	"github.com/Kate-Mars/go_labs/internal/infra/telemetry"
@@ -41,15 +44,17 @@ import (
 )
 
 type Container struct {
-	Pool          *pgxpool.Pool
-	GRPCServer    *grpc.Server
-	GRPCHealth    *health.Server
-	Router        *apphttp.Server
-	Metrics       *middleware.Metrics
-	Positions     *positionsworker.Manager
-	PushGateway   *push.GRPCGateway
-	KafkaProducer *kgo.Client
-	Commands      *tripcommands.Consumer
+	Pool            *pgxpool.Pool
+	GRPCServer      *grpc.Server
+	GRPCHealth      *health.Server
+	Router          *apphttp.Server
+	Metrics         *middleware.Metrics
+	Positions       *positionsworker.Manager
+	PushGateway     *push.GRPCGateway
+	KafkaProducer   *kgo.Client
+	Commands        *tripcommands.Consumer
+	KafkaLag        metric.Registration
+	PositionStreams *positionstream.Hub
 }
 
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container, error) {
@@ -107,6 +112,9 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 	finishUC := finishuc.New(tripRepo, txManager, bizMetrics, completedPublisher)
 	savePosUC := saveposuc.New(tripRepo, txManager, bizMetrics, nil)
 	listPosUC := listposuc.New(tripRepo)
+	positionStreams := positionstream.New()
+	savePosUC.SetPositionObserver(positionStreams.Publish)
+	finishUC.SetCompletionObserver(positionStreams.Finish)
 
 	createH := createh.NewHandler(log, createUC)
 	getH := geth.NewHandler(log, getUC)
@@ -139,6 +147,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		grpcadd.NewHandler(savePosUC, posManager),
 		grpclist.NewHandler(listPosUC),
 	)
+	grpcService.SetWatchHandler(watchpositions.NewHandler(getUC, positionStreams))
 	grpcSrv, grpcHealth, err := grpcserver.New(log, grpcService)
 	if err != nil {
 		kafkaProducer.Close()
@@ -163,15 +172,26 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		return nil, err
 	}
 
+	lag, err := kafka.RegisterLag(kafkaProducer, cfg.ConsumerGroup, cfg.TripCommandsTopic, log)
+	if err != nil {
+		consumerClient.Close()
+		kafkaProducer.Close()
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+
 	return &Container{
-		Pool:          pool,
-		GRPCServer:    grpcSrv,
-		GRPCHealth:    grpcHealth,
-		Router:        server,
-		Metrics:       metrics,
-		Positions:     posManager,
-		PushGateway:   pushGateway,
-		KafkaProducer: kafkaProducer,
-		Commands:      tripcommands.NewConsumer(consumerClient, commandHandler, log),
+		Pool:            pool,
+		GRPCServer:      grpcSrv,
+		GRPCHealth:      grpcHealth,
+		Router:          server,
+		Metrics:         metrics,
+		Positions:       posManager,
+		PushGateway:     pushGateway,
+		KafkaProducer:   kafkaProducer,
+		KafkaLag:        lag,
+		PositionStreams: positionStreams,
+		Commands:        tripcommands.NewConsumer(consumerClient, commandHandler, log),
 	}, nil
 }
