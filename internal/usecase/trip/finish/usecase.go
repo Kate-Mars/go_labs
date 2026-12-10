@@ -14,10 +14,11 @@ type Usecase struct {
 	tripRepo  tripRepository
 	txManager txManager
 	metrics   metrics
+	publisher completedPublisher
 }
 
-func New(tripRepo tripRepository, txManager txManager, m metrics) *Usecase {
-	return &Usecase{tripRepo: tripRepo, txManager: txManager, metrics: m}
+func New(tripRepo tripRepository, txManager txManager, m metrics, publisher completedPublisher) *Usecase {
+	return &Usecase{tripRepo: tripRepo, txManager: txManager, metrics: m, publisher: publisher}
 }
 
 func (u *Usecase) Do(ctx context.Context, id uuid.UUID) (model.Trip, error) {
@@ -60,6 +61,8 @@ func (u *Usecase) Do(ctx context.Context, id uuid.UUID) (model.Trip, error) {
 	}
 
 	u.metrics.IncCompleted(ctx)
+	// Publication is best effort: the adapter records failures, and the trip is already committed.
+	_ = u.publisher.PublishCompleted(ctx, t)
 	return t, nil
 }
 

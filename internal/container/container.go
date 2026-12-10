@@ -84,9 +84,24 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 		cfg.PushRequestTimeout,
 	)
 
+	kafkaProducer, err := kafka.NewProducer(cfg.BrokerBrokers)
+	if err != nil {
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+
+	completedPublisher, err := kafka.NewCompletedPublisher(kafkaProducer, cfg.TripEventsTopic, log)
+	if err != nil {
+		kafkaProducer.Close()
+		pushGateway.Close()
+		pool.Close()
+		return nil, err
+	}
+
 	createUC := createuc.New(tripRepo, idemRepo, txManager, bizMetrics)
 	getUC := getuc.New(tripRepo)
-	finishUC := finishuc.New(tripRepo, txManager, bizMetrics)
+	finishUC := finishuc.New(tripRepo, txManager, bizMetrics, completedPublisher)
 	savePosUC := saveposuc.New(tripRepo, txManager, bizMetrics, nil)
 	listPosUC := listposuc.New(tripRepo)
 
@@ -108,6 +123,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 
 	metrics, err := middleware.NewMetrics()
 	if err != nil {
+		kafkaProducer.Close()
 		pushGateway.Close()
 		pool.Close()
 		return nil, err
@@ -122,13 +138,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Container,
 	)
 	grpcSrv, grpcHealth, err := grpcserver.New(log, grpcService)
 	if err != nil {
-		pushGateway.Close()
-		pool.Close()
-		return nil, err
-	}
-
-	kafkaProducer, err := kafka.NewProducer(cfg.BrokerBrokers)
-	if err != nil {
+		kafkaProducer.Close()
 		pushGateway.Close()
 		pool.Close()
 		return nil, err
